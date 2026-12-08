@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF verschlüsseln</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css">
+  <script type="module" src="taskpane.js"></script>
+</head>
+<body>
+  <main>
+    <!-- Status card: working / done / nothing to do / error -->
+    <section id="card" class="card working" aria-live="polite">
+      <div id="card-title" class="card-title">Verschlüssele …</div>
+      <div id="card-text" class="card-text"></div>
+    </section>
+
+    <!-- Password: shown once something is encrypted -->
+    <section id="pw-box" class="pw-box" hidden>
+      <div class="pw-label">Passwort</div>
+      <div id="pw" class="pw" translate="no"></div>
+      <!-- Shown when Outlook lets add-ins send (Mailbox 1.15): one click copies and sends. -->
+      <button id="copy-send" class="primary" type="button" hidden>Passwort kopieren &amp; senden</button>
+      <button id="copy" class="primary" type="button">Passwort kopieren</button>
+      <p class="hint">Teilen Sie das Passwort <strong>nicht</strong> in dieser E-Mail mit, sondern z. B. per Telefon oder SMS.</p>
+    </section>
+
+    <ul id="files" class="files"></ul>
+
+    <!-- Rarely needed -->
+    <nav id="more" class="more" hidden>
+      <button id="new-pw" class="link" type="button">Neues Passwort</button>
+      <button id="own-pw" class="link" type="button">Eigenes Passwort</button>
+      <button id="undo" class="link" type="button">Rückgängig</button>
+    </nav>
+
+    <form id="own-form" class="own-form" hidden>
+      <label for="own-input">Eigenes Passwort (mind. 10 Zeichen)</label>
+      <div class="row">
+        <input id="own-input" type="text" autocomplete="off" spellcheck="false" minlength="10" required>
+        <button class="secondary" type="submit">Übernehmen</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

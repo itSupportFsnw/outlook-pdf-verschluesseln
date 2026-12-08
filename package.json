@@ -1,0 +1,23 @@
+{
+  "name": "pdf-encrypt-outlook-addin",
+  "version": "1.0.0",
+  "description": "Outlook add-in: encrypts PDF attachments with AES-256 using qpdf (WebAssembly), on the device",
+  "scripts": {
+    "icons": "node scripts/make-icons.mjs",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && node scripts/serve.mjs",
+    "certs": "office-addin-dev-certs install",
+    "manifest": "node scripts/manifest-for.mjs",
+    "test": "node --test test/*.test.mjs",
+    "validate": "npx --yes office-addin-manifest validate manifest.xml"
+  },
+  "type": "module",
+  "dependencies": {
+    "@neslinesli93/qpdf-wasm": "^0.3.1"
+  },
+  "devDependencies": {
+    "office-addin-dev-certs": "^3.0.1"
+  },
+  "private": true,
+  "license": "UNLICENSED"
+}

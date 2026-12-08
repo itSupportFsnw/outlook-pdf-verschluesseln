@@ -1,0 +1,4 @@
+node_modules/
+dist/
+manifest.prod.xml
+test/sample.pdf

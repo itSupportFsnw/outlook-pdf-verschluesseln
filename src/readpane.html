@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF-Passwort</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css">
+  <script type="module" src="readpane.js"></script>
+</head>
+<body>
+  <main>
+    <section id="card" class="card working" aria-live="polite">
+      <div id="card-title" class="card-title">Suche Passwörter …</div>
+      <div id="card-text" class="card-text"></div>
+    </section>
+    <ul id="list" class="pw-list"></ul>
+    <p class="hint">Passwörter werden nur auf diesem PC gespeichert, für 30 Tage ab dem Verschlüsseln.</p>
+  </main>
+</body>
+</html>

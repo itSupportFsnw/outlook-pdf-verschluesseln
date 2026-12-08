@@ -1,0 +1,92 @@
+:root {
+  --fg: #242424;
+  --muted: #616161;
+  --border: #d1d1d1;
+  --bg-soft: #f5f5f5;
+  --accent: #0f6cbd;
+  --accent-hover: #115ea3;
+  --ok: #107c10;
+  --ok-bg: #f1faf1;
+  --ok-border: #9fd89f;
+  --err: #c50f1f;
+  --err-bg: #fdf3f4;
+  --err-border: #eeacb2;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--fg);
+  background: #fff;
+}
+
+main { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+
+/* Status card */
+.card { padding: 12px 14px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-soft); }
+.card-title { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+.card-text { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.card-text:empty { display: none; }
+.card.ok { background: var(--ok-bg); border-color: var(--ok-border); }
+.card.ok .card-title { color: var(--ok); }
+.card.err { background: var(--err-bg); border-color: var(--err-border); }
+.card.err .card-title { color: var(--err); }
+.card.working .card-title::before {
+  content: ""; width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--accent); border-right-color: transparent;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Password */
+.pw-box { display: flex; flex-direction: column; gap: 8px; }
+.pw-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.pw {
+  font-family: Consolas, "Cascadia Mono", monospace; font-size: 20px; letter-spacing: .03em;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: #fff;
+  user-select: all; word-break: break-all;
+}
+.hint { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+/* Files */
+.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.files:empty { display: none; }
+.files li { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.files .icon { width: 16px; flex: none; text-align: center; }
+.files .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .note { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.files .err { color: var(--err); }
+
+/* Buttons */
+button { font: inherit; border-radius: 4px; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); padding: 10px 14px; font-weight: 600; font-size: 15px; }
+.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.primary.done { background: var(--ok); border-color: var(--ok); }
+.secondary { background: #fff; color: var(--fg); border: 1px solid var(--border); padding: 5px 10px; }
+.secondary:hover:not(:disabled) { background: var(--bg-soft); }
+.link { background: none; border: 0; color: var(--accent); padding: 0; font-size: 13px; }
+.link:hover:not(:disabled) { text-decoration: underline; }
+
+.more { display: flex; gap: 16px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--border); }
+
+.own-form { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.own-form .row { display: flex; gap: 6px; }
+.own-form input {
+  flex: 1; min-width: 0; font: inherit; font-family: Consolas, "Cascadia Mono", monospace;
+  padding: 5px 8px; border: 1px solid var(--border); border-bottom-color: #616161; border-radius: 4px;
+}
+
+/* Read pane: one block per PDF */
+.pw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.pw-list:empty { display: none; }
+.pw-list li { display: flex; flex-direction: column; gap: 6px; }
+.pw-file { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-list .note { font-size: 13px; color: var(--muted); }
