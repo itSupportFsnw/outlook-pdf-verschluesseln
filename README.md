@@ -218,8 +218,11 @@ were already sent stay encrypted; their passwords stay findable on the sending P
   30 days. On another PC, or after 30 days, **PDF-Passwort** can't show them.
 - **Copying needs a click in the pane.** Outlook's send dialog can't copy, and Outlook
   refuses clipboard access and add-in windows during sending.
-- Every unprotected PDF to external recipients is encrypted, not only sensitive ones (the
-  add-in can't judge content). **Rückgängig** in the pane exempts a PDF for 24 hours.
+- Every unprotected PDF to external recipients is encrypted by default, not only sensitive
+  ones (the add-in can't judge content). To send one unencrypted on purpose: in the send
+  dialog **Passwort anzeigen** → **Unverschlüsselt senden** in the pane (puts the originals
+  back, exempts them for 24 hours on this PC, and sends). **Send anyway** in the dialog always
+  sends the encrypted version, so a reflex click never sends sensitive data unprotected.
 - **Large attachments** are not tested yet. Everything is held in memory as base64; test
   with your typical file sizes in the pilot.
 - The owner password (needed to change permissions) is random and discarded. Anyone with

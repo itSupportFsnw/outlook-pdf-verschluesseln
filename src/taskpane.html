@@ -22,7 +22,11 @@
       <div id="pw" class="pw" translate="no"></div>
       <!-- Shown when Outlook lets add-ins send (Mailbox 1.15): one click copies and sends. -->
       <button id="copy-send" class="primary" type="button" hidden>Passwort kopieren &amp; senden</button>
-      <button id="copy" class="primary" type="button">Passwort kopieren</button>
+      <div class="row-buttons">
+        <button id="copy" class="primary" type="button">Passwort kopieren</button>
+        <!-- Deliberate opt-out: originals back, then send (Mailbox 1.15). -->
+        <button id="send-plain" class="secondary" type="button" hidden>Unverschlüsselt senden</button>
+      </div>
       <p class="hint">Teilen Sie das Passwort <strong>nicht</strong> in dieser E-Mail mit, sondern z. B. per Telefon oder SMS.</p>
     </section>
 

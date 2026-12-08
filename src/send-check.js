@@ -61,7 +61,7 @@
    */
   function encryptedMessage(pdfNames, password, copied = false) {
     const what = pdfNames.length === 1 ? `„${shortName(pdfNames[0])}“ ist` : `${pdfNames.length} PDFs sind`;
-    const howToCopy = copied ? "Das Passwort ist bereits in der Zwischenablage." : "Zum Kopieren und Senden: „Passwort anzeigen“.";
+    const howToCopy = copied ? "Das Passwort ist bereits in der Zwischenablage." : "Kopieren & senden oder doch unverschlüsselt senden: „Passwort anzeigen“.";
     return fit(
       `🔒 Erledigt: ${what} jetzt verschlüsselt.\n\nPasswort:  ${password}\n\n` +
         "Teilen Sie das Passwort dem Empfänger getrennt mit (Telefon, SMS), nicht per E-Mail. " +
@@ -78,7 +78,7 @@
     return fit(
       `🔒 **Erledigt:** ${what} jetzt verschlüsselt.\n\n**Passwort:** \`${password}\`\n\n` +
         "Teilen Sie das Passwort dem Empfänger **getrennt** mit (Telefon, SMS), nicht per E-Mail. " +
-        (copied ? "Das Passwort ist **bereits in der Zwischenablage**." : "Zum Kopieren und Senden: **Passwort anzeigen**.") +
+        (copied ? "Das Passwort ist **bereits in der Zwischenablage**." : "Kopieren & senden oder doch unverschlüsselt senden: **Passwort anzeigen**.") +
         " Später finden Sie es in der gesendeten E-Mail unter **PDF-Passwort**."
     );
   }

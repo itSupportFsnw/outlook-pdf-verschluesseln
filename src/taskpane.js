@@ -10,7 +10,7 @@ const MIN_OWN_PASSWORD = 10;
 const $ = (id) => document.getElementById(id);
 const els = {
   card: $("card"), cardTitle: $("card-title"), cardText: $("card-text"),
-  pwBox: $("pw-box"), pw: $("pw"), copy: $("copy"), copySend: $("copy-send"),
+  pwBox: $("pw-box"), pw: $("pw"), copy: $("copy"), copySend: $("copy-send"), sendPlain: $("send-plain"),
   files: $("files"), more: $("more"),
   newPw: $("new-pw"), ownPw: $("own-pw"), undo: $("undo"),
   ownForm: $("own-form"), ownInput: $("own-input"),
@@ -349,10 +349,11 @@ function render() {
   // With "copy & send" available it's the main button and plain copying becomes secondary.
   const sendable = canSend();
   els.copySend.hidden = !sendable;
+  els.sendPlain.hidden = !sendable;
   els.copy.className = sendable ? "secondary" : "primary";
   els.copy.textContent = copied ? "✓ Kopiert" : sendable ? "Nur kopieren" : "Passwort kopieren";
   els.copy.classList.toggle("done", copied && !sendable);
-  for (const b of [els.copy, els.copySend, els.newPw, els.ownPw, els.undo]) b.disabled = busy;
+  for (const b of [els.copy, els.copySend, els.sendPlain, els.newPw, els.ownPw, els.undo]) b.disabled = busy;
 
   const rows = [];
   for (const { name } of managed.values()) rows.push(["🔒", name, "verschlüsselt"]);
@@ -393,6 +394,16 @@ Office.onReady(({ host }) => {
     enqueue(async () => {
       await officeAsync(item(), "sendAsync", {});
       // On success Outlook closes the compose window, and this pane with it.
+    });
+  });
+
+  // Deliberate opt-out: put the original PDFs back (marked so the send check leaves them
+  // alone) and send. Encryption stays the default everywhere else.
+  els.sendPlain.addEventListener("click", () => {
+    if (busy) return;
+    enqueue(async () => {
+      await undoAll();
+      await officeAsync(item(), "sendAsync", {});
     });
   });
 

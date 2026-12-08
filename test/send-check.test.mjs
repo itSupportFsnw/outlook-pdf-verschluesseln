@@ -273,7 +273,7 @@ test("dialog offers 'Passwort anzeigen' to open the pane", async () => {
   const draft = makeDraft({ to: ["x@stadt.example"], attachments: [pdf("Hilfeplan.pdf", plainB64)] });
   const r = await send(draft);
   assert.equal(r.cancelLabel, "Passwort anzeigen");
-  assert.match(r.errorMessage, /Zum Kopieren/);
+  assert.match(r.errorMessage, /doch unverschlüsselt senden: „Passwort anzeigen“/);
 });
 
 // ---------- safety ----------
