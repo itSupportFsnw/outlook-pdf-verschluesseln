@@ -3,7 +3,7 @@
 // The originals stay in memory while the pane is open, for "new password" and "undo".
 
 import { decryptPdf, encryptPdf, generatePassword, loadQpdf, looksLikePdf, needsPassword } from "./pdf-crypto.js";
-import { markLeftUnencrypted, recallPassword, rememberPassword } from "./password-store.js";
+import { fingerprint, markLeftUnencrypted, recallPassword, rememberPassword } from "./password-store.js";
 
 const MIN_OWN_PASSWORD = 10;
 
@@ -59,6 +59,35 @@ function officeAsync(target, method, ...args) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- Per-email data shared with the send check (same keys in commands.js) ----------
+// Classic Outlook runs the send check in a runtime without localStorage, so the password
+// and the "Rückgängig" list also travel with the draft via sessionData (Mailbox 1.11).
+
+const SESSION_PASSWORD = "pdfEncrypt.password";
+const SESSION_LEFT_UNENCRYPTED = "pdfEncrypt.leftUnencrypted";
+
+function hasSessionData() {
+  return Boolean(item().sessionData && Office.context.requirements.isSetSupported("Mailbox", "1.11"));
+}
+
+async function sessionGet(key) {
+  if (!hasSessionData()) return null;
+  try {
+    return (await officeAsync(item().sessionData, "getAsync", key)) || null;
+  } catch {
+    return null; // key not set
+  }
+}
+
+async function sessionSet(key, value) {
+  if (!hasSessionData()) return;
+  try {
+    await officeAsync(item().sessionData, "setAsync", key, value);
+  } catch {
+    /* the send check then just can't see it */
+  }
+}
 
 function isPdfAttachment(a) {
   return (
@@ -154,6 +183,7 @@ async function encryptNew() {
   // restarted) are recognised by their remembered password.
   const plain = [];
   const recalled = [];
+  let sessionPassword; // read once, only if needed
   for (const a of todo) {
     try {
       const bytes = await readAttachment(a.id);
@@ -162,7 +192,15 @@ async function encryptNew() {
         plain.push({ a, bytes });
         continue;
       }
-      const pw = await recallPassword(bytes);
+      let pw = await recallPassword(bytes);
+      if (!pw) {
+        // Encrypted by the send check in classic Outlook, which can't write localStorage.
+        sessionPassword ??= await sessionGet(SESSION_PASSWORD);
+        if (sessionPassword && opensWith(qpdf, bytes, sessionPassword)) {
+          pw = sessionPassword;
+          await rememberPassword(bytes, pw); // so "PDF-Passwort" finds it after sending
+        }
+      }
       if (pw) recalled.push({ a, pw, original: decryptPdf(qpdf, bytes, pw) });
       else foreign.set(a.id, a.name);
     } catch (e) {
@@ -199,11 +237,21 @@ async function encryptNew() {
   if (password) await tryAutoCopy();
 }
 
+function opensWith(qpdf, bytes, pw) {
+  try {
+    decryptPdf(qpdf, bytes, pw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Encrypts with the current password, swaps the attachment, remembers the password. */
 async function encryptAndReplace(qpdf, id, name, original) {
   const encrypted = encryptPdf(qpdf, original, password, generatePassword(6, 6));
   const newId = await replaceAttachment(id, name, encrypted);
   await rememberPassword(encrypted, password);
+  await sessionSet(SESSION_PASSWORD, password); // PDFs added later get the same one on send
   return newId;
 }
 
@@ -223,11 +271,22 @@ async function changePassword(newPassword) {
 /** Puts the original, unencrypted files back. */
 async function undoAll() {
   paused = true;
+  const skipped = [];
   for (const [id, entry] of [...managed]) {
     await replaceAttachment(id, entry.name, entry.original);
     await markLeftUnencrypted(entry.original); // so "Send" doesn't encrypt it again
+    skipped.push(await fingerprint(entry.original));
     managed.delete(id);
   }
+  // Same for classic Outlook's send check, which can't read localStorage.
+  let earlier = [];
+  try {
+    earlier = JSON.parse((await sessionGet(SESSION_LEFT_UNENCRYPTED)) || "[]");
+  } catch {
+    earlier = [];
+  }
+  await sessionSet(SESSION_LEFT_UNENCRYPTED, JSON.stringify([...new Set([...earlier, ...skipped])]));
+  await sessionSet(SESSION_PASSWORD, "");
   password = null;
   copied = false;
 }

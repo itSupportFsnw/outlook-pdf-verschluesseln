@@ -28,13 +28,21 @@
     return addresses.filter((a) => !isInternal(a, domains));
   }
 
+  /** Bytes as a Latin-1 string. TextDecoder may be missing in classic Outlook's event runtime. */
+  function latin1(bytes) {
+    if (typeof TextDecoder === "function") return new TextDecoder("latin1").decode(bytes);
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return s;
+  }
+
   /**
    * True if the PDF carries an encryption dictionary. Encrypted PDFs reference it from the
    * trailer or the xref stream dictionary, which are never compressed, so a text search is
    * reliable and avoids loading qpdf in the send handler.
    */
   function looksEncrypted(bytes) {
-    const text = new TextDecoder("latin1").decode(bytes);
+    const text = latin1(bytes);
     return /\/Encrypt\s*(\d+\s+\d+\s+R|<<)/.test(text);
   }
 

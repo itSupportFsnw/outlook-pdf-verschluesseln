@@ -71,9 +71,18 @@ add-in can't judge content. To send one unencrypted, open the pane and click
 "Inside the organization" means the sender's own email domain and its subdomains. If your
 organization uses more than one domain, list them in `src/config.js` (`internalDomains`).
 
-The check runs in a hidden page (`commands.html`) and needs Mailbox 1.12. The
-"PDFs verschlüsseln" button in the dialog needs Mailbox 1.14. On older clients, the dialog
-only offers "Don't send" and "Send anyway". New Outlook supports both.
+The check needs Mailbox 1.12. The "PDFs verschlüsseln" button in the dialog needs
+Mailbox 1.14. On older clients, the dialog only offers "Don't send" and "Send anyway". New
+Outlook supports both.
+
+The check is one self-contained file, `launchevent.js`, built by
+`scripts/bundle-launchevent.mjs` from `config.js`, `send-check.js`, `commands.js`, qpdf and
+its WebAssembly binary. New Outlook and Outlook on the web load it through the hidden page
+`commands.html`. **Classic Outlook for Windows** loads the file directly: the manifest names it
+in `<Override type="javascript">`. Without that entry, classic Outlook reports the add-in as
+not installed correctly and Send hangs. Classic Outlook's event runtime has no DOM, no
+relative URLs and no `localStorage`, so everything is bundled into that one file. The password
+and the "Rückgängig" list reach the pane through the draft's `sessionData` (Mailbox 1.11).
 
 ### Looking up a password later
 
@@ -98,7 +107,8 @@ Office.js APIs used (Mailbox requirement set 1.8): `getAttachmentsAsync`,
 | `src/taskpane.html/.css/.js` | Task pane UI and Outlook logic |
 | `src/pdf-crypto.js` | Encryption and checks via qpdf; no Office.js, tested in Node |
 | `src/readpane.html/.js` | Read-mode pane: passwords for PDFs in sent emails |
-| `src/commands.html/.js` | Hidden page for the check on send (Smart Alerts) |
+| `src/commands.html/.js` | Check on send (Smart Alerts): hidden page and handler |
+| `scripts/bundle-launchevent.mjs` | Bundles the send check into `dist/launchevent.js` (classic Outlook needs one file) |
 | `src/send-check.js` | Decision logic for the send check (external recipients, unprotected PDFs) |
 | `src/config.js` | Settings: extra internal email domains |
 | `src/password-store.js` | Remembers passwords locally (30 days) by file fingerprint |
@@ -147,6 +157,11 @@ Then sideload the add-in into new Outlook:
 
 If "Custom add-ins" is missing, your Exchange admin has disabled user sideloading
 (the "My Custom Apps" role). Use admin deployment instead (see below).
+
+**Classic Outlook for Windows:** **Home → Get Add-ins** (or **File → Manage Add-ins**) →
+**My add-ins → Custom add-ins → Add from file…**. If an older version of the manifest was
+installed before, remove it first. If classic Outlook still shows the old behaviour, close
+Outlook and empty `%LOCALAPPDATA%\Microsoft\Office\16.0\Wef\`, its add-in cache.
 
 ## Deploy for the organization (GitHub Pages)
 
@@ -228,6 +243,12 @@ were already sent stay encrypted; their passwords stay findable on the sending P
 - The owner password (needed to change permissions) is random and discarded. Anyone with
   the user password can open, print and copy the document.
 - Only regular file attachments are handled, not OneDrive/cloud links.
+- **Classic Outlook for Windows** needs version 2403 (build 17425) or later for the send
+  check: older builds run only ES2016 there and time out on `async`/`await`. The pane works
+  in all versions.
+- **Classic Outlook, "Send anyway" right away:** the send check there can't write the
+  PC's password store, so the password is only in the dialog. **PDF-Passwort** finds it later
+  only if the pane was opened before sending (e.g. via **Passwort anzeigen**), which stores it.
 - The send check is skipped (email goes out unchanged) if it runs into an error before
   looking at the PDFs, or takes longer than 45 seconds. Once it has found an unprotected
   PDF, it never sends it silently.

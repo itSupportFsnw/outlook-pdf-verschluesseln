@@ -10,7 +10,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>e6a9f88d-9af4-482c-925a-35759c1dca6e</Id>
-  <Version>1.2.0.0</Version>
+  <Version>1.3.0.0</Version>
   <ProviderName>IT</ProviderName>
   <DefaultLocale>de-DE</DefaultLocale>
   <DisplayName DefaultValue="PDF verschlüsseln"/>
@@ -55,8 +55,11 @@
       <Hosts>
         <Host xsi:type="MailHost">
           <Runtimes>
-            <!-- Hidden page for the on-send check (new Outlook and Outlook on the web) -->
-            <Runtime resid="SendCheck.Url"/>
+            <!-- On-send check: hidden page for new Outlook and Outlook on the web. Classic
+                 Outlook for Windows runs only the JavaScript file named in the Override. -->
+            <Runtime resid="SendCheck.Url">
+              <Override type="javascript" resid="SendCheck.JS"/>
+            </Runtime>
           </Runtimes>
           <DesktopFormFactor>
             <ExtensionPoint xsi:type="MessageComposeCommandSurface">
@@ -122,6 +125,7 @@
           <bt:Url id="Taskpane.Url" DefaultValue="https://localhost:3000/taskpane.html"/>
           <bt:Url id="ReadPane.Url" DefaultValue="https://localhost:3000/readpane.html"/>
           <bt:Url id="SendCheck.Url" DefaultValue="https://localhost:3000/commands.html"/>
+          <bt:Url id="SendCheck.JS" DefaultValue="https://localhost:3000/launchevent.js"/>
         </bt:Urls>
         <bt:ShortStrings>
           <bt:String id="Group.Label" DefaultValue="PDF-Schutz"/>

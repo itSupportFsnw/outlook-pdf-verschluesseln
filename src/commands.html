@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <title>PDF verschlüsseln – Versandprüfung</title>
-  <!-- Event runtime for the on-send check. Has no visible UI. -->
+  <!-- Event runtime for the on-send check (new Outlook, Outlook on the web). Has no visible UI.
+       launchevent.js is built by scripts/bundle-launchevent.mjs; classic Outlook for Windows
+       loads the same file directly (manifest: Override type="javascript"). -->
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <script src="config.js"></script>
-  <script src="send-check.js"></script>
-  <script src="commands.js"></script>
+  <script src="launchevent.js"></script>
 </head>
 <body></body>
 </html>

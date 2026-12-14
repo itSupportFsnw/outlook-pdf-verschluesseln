@@ -1,5 +1,6 @@
 // Encrypt on send (Outlook Smart Alerts). Runs in Outlook's hidden event runtime when the
-// user clicks Send. Plain script; needs office.js, config.js and send-check.js loaded first.
+// user clicks Send. Plain script. Deployed as part of launchevent.js (built by
+// scripts/bundle-launchevent.mjs together with config.js, send-check.js and qpdf).
 //
 // If the email goes to at least one recipient outside the organization and has PDFs that
 // open without a password, they are encrypted right here with one password. Outlook then
@@ -52,38 +53,46 @@
     return btoa(bin);
   }
 
-  // qpdf + password store, loaded on demand. Tests inject self.PdfTools instead.
+  // qpdf + password store. launchevent.js (built from this file, see
+  // scripts/bundle-launchevent.mjs) provides PdfToolsFactory with qpdf embedded, so nothing
+  // is loaded over the network: classic Outlook's runtime has no DOM and no relative URLs.
+  // Tests inject self.PdfTools instead.
   let toolsPromise;
   function getTools() {
     if (self.PdfTools) return Promise.resolve(self.PdfTools);
-    toolsPromise =
-      toolsPromise ||
-      (async () => {
-        await new Promise((resolve, reject) => {
-          const s = document.createElement("script");
-          s.src = new URL("vendor/qpdf.js", location.href).href;
-          s.onload = resolve;
-          s.onerror = () => reject(new Error("qpdf could not be loaded"));
-          document.head.appendChild(s);
-        });
-        const [pc, ps] = await Promise.all([
-          import(new URL("pdf-crypto.js", location.href).href),
-          import(new URL("password-store.js", location.href).href),
-        ]);
-        const qpdf = await pc.loadQpdf(self.Module, {
-          locateFile: () => new URL("vendor/qpdf.wasm", location.href).href,
-        });
-        return {
-          protectionOf: (bytes) => pc.protectionOf(qpdf, bytes),
-          encrypt: (bytes, pw) => pc.encryptPdf(qpdf, bytes, pw, pc.generatePassword(6, 6)),
-          generatePassword: () => pc.generatePassword(),
-          recall: (bytes) => ps.recallPassword(bytes),
-          remember: (bytes, pw) => ps.rememberPassword(bytes, pw),
-          leftUnencrypted: (bytes) => ps.isLeftUnencrypted(bytes),
-        };
-      })();
+    if (typeof self.PdfToolsFactory !== "function") return Promise.reject(new Error("PDF tools not bundled"));
+    toolsPromise = toolsPromise || self.PdfToolsFactory();
     toolsPromise.catch(() => (toolsPromise = null)); // retry on the next send
     return toolsPromise;
+  }
+
+  // Per-email data shared with the task pane (same keys in taskpane.js). Needed because
+  // classic Outlook's event runtime can't read the pane's localStorage (and vice versa).
+  const SESSION_PASSWORD = "pdfEncrypt.password";
+  const SESSION_LEFT_UNENCRYPTED = "pdfEncrypt.leftUnencrypted";
+
+  function hasSessionData(item) {
+    return Boolean(item.sessionData && Office.context.requirements.isSetSupported("Mailbox", "1.11"));
+  }
+
+  /** Value stored for this email, or null (missing key, unsupported, any error). */
+  function sessionGet(item, key) {
+    if (!hasSessionData(item)) return Promise.resolve(null);
+    return officeAsync(item.sessionData, "getAsync", key).then((v) => v || null, () => null);
+  }
+
+  function sessionSet(item, key, value) {
+    if (!hasSessionData(item)) return Promise.resolve();
+    return officeAsync(item.sessionData, "setAsync", key, value).catch(() => {});
+  }
+
+  /** Store calls are extras: a failure (no storage, no crypto.subtle) must not stop encryption. */
+  function quietly(promiseFn, fallback) {
+    try {
+      return Promise.resolve(promiseFn()).catch(() => fallback);
+    } catch (e) {
+      return Promise.resolve(fallback);
+    }
   }
 
   const ALLOW = { allowEvent: true };
@@ -99,6 +108,12 @@
       options.commandId = TASKPANE_BUTTON_ID;
     }
     return options;
+  }
+
+  async function isLeftUnencrypted(tools, bytes, sessionSkips) {
+    if (await quietly(() => tools.leftUnencrypted(bytes), false)) return true;
+    if (!sessionSkips.length || !tools.fingerprint) return false;
+    return sessionSkips.includes(await quietly(() => tools.fingerprint(bytes), null));
   }
 
   /** state.unprotected is set once unprotected PDFs are known (used for error handling). */
@@ -141,8 +156,16 @@
       toolsError = e;
       debug("loading qpdf failed: " + (e && e.message));
     }
+    // Files the pane put back with "Rückgängig" (fingerprints, shared via sessionData).
+    let sessionSkips = [];
+    try {
+      sessionSkips = JSON.parse((await sessionGet(item, SESSION_LEFT_UNENCRYPTED)) || "[]");
+    } catch (e) {
+      sessionSkips = [];
+    }
     const unprotected = [];
     let knownPassword = null;
+    let anyPassword = false;
     for (const p of pdfs) {
       let kind;
       if (!check.looksEncrypted(p.bytes)) kind = "none";
@@ -150,8 +173,9 @@
       else kind = "unknown"; // can't tell: treat as unprotected
       debug(`PDF ${p.a.name}: ${kind}`);
       if (kind === "password") {
-        if (tools && !knownPassword) knownPassword = await tools.recall(p.bytes);
-      } else if (tools && (await tools.leftUnencrypted(p.bytes))) {
+        anyPassword = true;
+        if (tools && !knownPassword) knownPassword = await quietly(() => tools.recall(p.bytes), null);
+      } else if (tools && (await isLeftUnencrypted(tools, p.bytes, sessionSkips))) {
         debug(`PDF ${p.a.name}: left unencrypted on purpose (Rückgängig)`);
       } else {
         unprotected.push(p);
@@ -163,14 +187,17 @@
     if (!tools) throw toolsError || new Error("PDF tools unavailable");
 
     // 4. Encrypt them, all with one password (reuse the one this email already uses).
+    if (!knownPassword && anyPassword) knownPassword = await sessionGet(item, SESSION_PASSWORD);
     const password = knownPassword || tools.generatePassword();
     for (const p of unprotected) {
       const encrypted = tools.encrypt(p.bytes, password);
       await officeAsync(item, "addFileAttachmentFromBase64Async", bytesToBase64(encrypted), p.a.name, { isInline: false });
       await officeAsync(item, "removeAttachmentAsync", p.a.id);
-      await tools.remember(encrypted, password);
+      await quietly(() => tools.remember(encrypted, password));
       debug(`encrypted ${p.a.name}`);
     }
+    // The pane ("Passwort anzeigen") reads it from here in classic Outlook.
+    await sessionSet(item, SESSION_PASSWORD, password);
     // The dialog can't copy and this hidden page can't either ("Document is not focused"),
     // and Outlook refuses add-in dialog windows during send (tested: error 9032). So the
     // dialog shows the password, and "Passwort anzeigen" opens the pane, whose

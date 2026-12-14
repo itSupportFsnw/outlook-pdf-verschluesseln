@@ -15,6 +15,14 @@ function defaultStorage() {
   }
 }
 
+/** Bytes as a Latin-1 string (TextDecoder may be missing in classic Outlook's event runtime). */
+function latin1(bytes) {
+  if (typeof TextDecoder === "function") return new TextDecoder("latin1").decode(bytes);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return s;
+}
+
 /** SHA-256 of the file as hex. */
 export async function fingerprint(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -27,7 +35,7 @@ export async function fingerprint(bytes) {
  * encrypted PDFs, and qpdf gives every encrypted file a fresh one.
  */
 export function pdfDocumentId(bytes) {
-  const text = new TextDecoder("latin1").decode(bytes);
+  const text = latin1(bytes);
   const all = [...text.matchAll(/\/ID\s*\[\s*<([0-9A-Fa-f]{16,})>/g)];
   return all.length ? all[all.length - 1][1].toLowerCase() : null;
 }
