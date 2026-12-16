@@ -16,7 +16,11 @@
     "@neslinesli93/qpdf-wasm": "^0.3.1"
   },
   "devDependencies": {
-    "office-addin-dev-certs": "^3.0.1"
+    "acorn": "^8.19.2",
+    "cfb": "^1.2.2",
+    "esbuild": "^0.28.2",
+    "office-addin-dev-certs": "^3.0.1",
+    "officecrypto-tool": "^0.0.19"
   },
   "private": true,
   "license": "UNLICENSED"

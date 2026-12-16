@@ -10,11 +10,11 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>e6a9f88d-9af4-482c-925a-35759c1dca6e</Id>
-  <Version>1.3.0.0</Version>
+  <Version>1.4.0.0</Version>
   <ProviderName>IT</ProviderName>
   <DefaultLocale>de-DE</DefaultLocale>
-  <DisplayName DefaultValue="PDF verschlüsseln"/>
-  <Description DefaultValue="Verschlüsselt PDF-Anhänge mit einem Passwort (AES-256), direkt auf diesem Gerät."/>
+  <DisplayName DefaultValue="Anhänge verschlüsseln"/>
+  <Description DefaultValue="Verschlüsselt PDF-, Word-, Excel- und PowerPoint-Anhänge mit einem Passwort (AES-256), direkt auf diesem Gerät."/>
   <IconUrl DefaultValue="https://localhost:3000/assets/icon-64.png"/>
   <HighResolutionIconUrl DefaultValue="https://localhost:3000/assets/icon-128.png"/>
   <SupportUrl DefaultValue="https://localhost:3000/taskpane.html"/>
@@ -128,13 +128,13 @@
           <bt:Url id="SendCheck.JS" DefaultValue="https://localhost:3000/launchevent.js"/>
         </bt:Urls>
         <bt:ShortStrings>
-          <bt:String id="Group.Label" DefaultValue="PDF-Schutz"/>
-          <bt:String id="Button.Label" DefaultValue="PDF verschlüsseln"/>
-          <bt:String id="ReadButton.Label" DefaultValue="PDF-Passwort"/>
+          <bt:String id="Group.Label" DefaultValue="Anhang-Schutz"/>
+          <bt:String id="Button.Label" DefaultValue="Anhänge verschlüsseln"/>
+          <bt:String id="ReadButton.Label" DefaultValue="Anhang-Passwort"/>
         </bt:ShortStrings>
         <bt:LongStrings>
-          <bt:String id="ReadButton.Tooltip" DefaultValue="Zeigt das Passwort der verschlüsselten PDF-Anhänge dieser E-Mail (gespeichert auf diesem PC)."/>
-          <bt:String id="Button.Tooltip" DefaultValue="PDF-Anhänge dieser Nachricht mit einem Passwort verschlüsseln."/>
+          <bt:String id="ReadButton.Tooltip" DefaultValue="Zeigt das Passwort der verschlüsselten Anhänge dieser E-Mail (gespeichert auf diesem PC)."/>
+          <bt:String id="Button.Tooltip" DefaultValue="PDF-, Word-, Excel- und PowerPoint-Anhänge dieser Nachricht mit einem Passwort verschlüsseln."/>
         </bt:LongStrings>
       </Resources>
     </VersionOverrides>

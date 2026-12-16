@@ -1,9 +1,11 @@
-// Read mode (e.g. Sent Items): shows the remembered password for each PDF attachment, so a
-// password can be looked up again after sending. Only finds passwords stored on this PC.
+// Read mode (e.g. Sent Items): shows the remembered password for each PDF and Office
+// attachment, so a password can be looked up again after sending. Only finds passwords
+// stored on this PC.
 
 import { recallPassword } from "./password-store.js";
 
 const $ = (id) => document.getElementById(id);
+const OFFICE_EXT = /\.(docx|docm|dotx|dotm|xlsx|xlsm|xlsb|xltx|xltm|pptx|pptm|ppsx|ppsm|potx|potm)$/i;
 
 function officeAsync(target, method, ...args) {
   return new Promise((resolve, reject) => {
@@ -64,21 +66,21 @@ function row(name, password) {
 
 async function show() {
   const item = Office.context.mailbox.item;
-  const pdfs = (item.attachments || []).filter(
+  const files = (item.attachments || []).filter(
     (a) =>
       a.attachmentType === Office.MailboxEnums.AttachmentType.File &&
       !a.isInline &&
-      (/\.pdf$/i.test(a.name) || a.contentType === "application/pdf")
+      (/\.pdf$/i.test(a.name) || a.contentType === "application/pdf" || OFFICE_EXT.test(a.name))
   );
-  if (!pdfs.length) {
-    setCard("", "Keine PDF-Anhänge", "Diese E-Mail hat keine PDF-Dateien angehängt.");
+  if (!files.length) {
+    setCard("", "Keine passenden Anhänge", "Diese E-Mail hat keine PDF-, Word-, Excel- oder PowerPoint-Dateien angehängt.");
     return;
   }
 
   const rows = [];
   const passwords = new Set();
   let found = 0;
-  for (const a of pdfs) {
+  for (const a of files) {
     let password = null;
     try {
       const c = await officeAsync(item, "getAttachmentContentAsync", a.id, {});
@@ -125,15 +127,15 @@ async function show() {
     }
   }
 
-  if (found === pdfs.length) {
+  if (found === files.length) {
     setCard("ok", found === 1 ? "Passwort gefunden" : `${found} Passwörter gefunden`);
   } else if (found) {
-    setCard("ok", `${found} von ${pdfs.length} Passwörtern gefunden`);
+    setCard("ok", `${found} von ${files.length} Passwörtern gefunden`);
   } else {
     setCard(
       "",
       "Kein Passwort gespeichert",
-      "Für diese PDFs ist auf diesem PC kein Passwort bekannt. Das ist so, wenn sie nicht von hier verschlüsselt wurden, das Verschlüsseln länger als 30 Tage her ist oder die E-Mail empfangen statt gesendet wurde."
+      "Für diese Anhänge ist auf diesem PC kein Passwort bekannt. Das ist so, wenn sie nicht von hier verschlüsselt wurden, das Verschlüsseln länger als 30 Tage her ist oder die E-Mail empfangen statt gesendet wurde."
     );
   }
 }

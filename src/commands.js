@@ -1,16 +1,19 @@
 // Encrypt on send (Outlook Smart Alerts). Runs in Outlook's hidden event runtime when the
 // user clicks Send. Plain script. Deployed as part of launchevent.js (built by
-// scripts/bundle-launchevent.mjs together with config.js, send-check.js and qpdf).
+// scripts/bundle-launchevent.mjs together with config.js, send-check.js, qpdf and the
+// Office encryption).
 //
-// If the email goes to at least one recipient outside the organization and has PDFs that
-// open without a password, they are encrypted right here with one password. Outlook then
+// If the email goes to at least one recipient outside the organization and has PDFs or
+// Word/Excel/PowerPoint files that open without a password, they are encrypted right here
+// with one password. Outlook then
 // shows that password: "Send anyway" sends, "Passwort anzeigen" opens the task pane to copy
 // it (the dialog text can't be selected, and a dialog button can't copy by itself).
 // Sending again afterwards goes through, because nothing is left to encrypt.
 //
 // Safety rules:
-//  - Problems before any unprotected PDF is found (reading recipients etc.): let it go.
-//  - Unprotected PDF found but encrypting fails: never send silently; ask the user instead.
+//  - Problems before any unprotected file is found (reading recipients etc.): let it go.
+//  - Unprotected file found but encrypting fails: never send silently; ask the user instead.
+//  - Old Office formats (.doc, .xls, .ppt) are not looked at: they can't be encrypted here.
 (function () {
   "use strict";
 
@@ -53,12 +56,12 @@
     return btoa(bin);
   }
 
-  // qpdf + password store. launchevent.js (built from this file, see
-  // scripts/bundle-launchevent.mjs) provides PdfToolsFactory with qpdf embedded, so nothing
-  // is loaded over the network: classic Outlook's runtime has no DOM and no relative URLs.
-  // Tests inject self.PdfTools instead.
+  // launchevent.js (built from this file, see scripts/bundle-launchevent.mjs) provides
+  // AttachmentTools (Office encryption, password store) and PdfToolsFactory (qpdf, embedded),
+  // so nothing is loaded over the network: classic Outlook's runtime has no DOM and no
+  // relative URLs. Tests inject self.PdfTools instead of the factory.
   let toolsPromise;
-  function getTools() {
+  function getPdfTools() {
     if (self.PdfTools) return Promise.resolve(self.PdfTools);
     if (typeof self.PdfToolsFactory !== "function") return Promise.reject(new Error("PDF tools not bundled"));
     toolsPromise = toolsPromise || self.PdfToolsFactory();
@@ -111,12 +114,13 @@
   }
 
   async function isLeftUnencrypted(tools, bytes, sessionSkips) {
+    if (!tools) return false;
     if (await quietly(() => tools.leftUnencrypted(bytes), false)) return true;
     if (!sessionSkips.length || !tools.fingerprint) return false;
     return sessionSkips.includes(await quietly(() => tools.fingerprint(bytes), null));
   }
 
-  /** state.unprotected is set once unprotected PDFs are known (used for error handling). */
+  /** state.unprotected is set once unprotected files are known (used for error handling). */
   async function run(state) {
     const check = self.PdfSendCheck;
     const item = Office.context.mailbox.item;
@@ -133,28 +137,33 @@
     debug(`recipients: ${addresses.length}, external: ${external.length}, internal domains: ${domains.join(",")}`);
     if (!external.length) return ALLOW;
 
-    // 2. Read the PDFs.
+    // 2. Read the PDFs and Office files.
     const attachments = await officeAsync(item, "getAttachmentsAsync");
-    const pdfs = [];
+    const files = [];
     for (const a of attachments) {
       if (a.attachmentType !== Office.MailboxEnums.AttachmentType.File || a.isInline) continue;
-      if (!check.isPdfName(a.name, a.contentType)) continue;
+      const kind = check.attachmentKind(a.name, a.contentType);
+      if (!kind) continue;
       const c = await officeAsync(item, "getAttachmentContentAsync", a.id);
       if (c.format !== Office.MailboxEnums.AttachmentContentFormat.Base64) continue;
-      pdfs.push({ a, bytes: base64ToBytes(c.content) });
+      files.push({ a, kind, bytes: base64ToBytes(c.content) });
     }
-    debug(`PDF attachments: ${pdfs.length}`);
-    if (!pdfs.length) return ALLOW;
+    debug(`attachments to check: ${files.length}`);
+    if (!files.length) return ALLOW;
 
-    // 3. Which ones open without a password? No encryption marker = certainly unprotected;
-    //    with a marker, qpdf tells a real password from mere permission flags.
-    let tools = null;
-    let toolsError = null;
-    try {
-      tools = await getTools();
-    } catch (e) {
-      toolsError = e;
-      debug("loading qpdf failed: " + (e && e.message));
+    // 3. Which ones open without a password? PDFs: no encryption marker = certainly
+    //    unprotected; with a marker, qpdf tells a real password from mere permission flags.
+    //    Office files: a ZIP package is unprotected, an encrypted one is a compound file.
+    const tools = self.AttachmentTools || null; // Office encryption + password store
+    let pdfTools = null;
+    let pdfToolsError = null;
+    if (files.some((f) => f.kind === "pdf")) {
+      try {
+        pdfTools = await getPdfTools();
+      } catch (e) {
+        pdfToolsError = e;
+        debug("loading qpdf failed: " + (e && e.message));
+      }
     }
     // Files the pane put back with "Rückgängig" (fingerprints, shared via sessionData).
     let sessionSkips = [];
@@ -166,35 +175,38 @@
     const unprotected = [];
     let knownPassword = null;
     let anyPassword = false;
-    for (const p of pdfs) {
+    for (const f of files) {
       let kind;
-      if (!check.looksEncrypted(p.bytes)) kind = "none";
-      else if (tools) kind = tools.protectionOf(p.bytes);
+      if (f.kind === "office") kind = tools ? tools.office.protectionOf(f.bytes) : "unknown";
+      else if (!check.looksEncrypted(f.bytes)) kind = "none";
+      else if (pdfTools) kind = pdfTools.protectionOf(f.bytes);
       else kind = "unknown"; // can't tell: treat as unprotected
-      debug(`PDF ${p.a.name}: ${kind}`);
+      debug(`${f.a.name}: ${kind}`);
+      if (kind === "unsupported") continue; // old Office format or rights-managed: left alone
       if (kind === "password") {
         anyPassword = true;
-        if (tools && !knownPassword) knownPassword = await quietly(() => tools.recall(p.bytes), null);
-      } else if (tools && (await isLeftUnencrypted(tools, p.bytes, sessionSkips))) {
-        debug(`PDF ${p.a.name}: left unencrypted on purpose (Rückgängig)`);
+        if (tools && !knownPassword) knownPassword = await quietly(() => tools.recall(f.bytes), null);
+      } else if (await isLeftUnencrypted(tools, f.bytes, sessionSkips)) {
+        debug(`${f.a.name}: left unencrypted on purpose (Rückgängig)`);
       } else {
-        unprotected.push(p);
+        unprotected.push(f);
       }
     }
     if (!unprotected.length) return ALLOW;
-    state.unprotected = unprotected.map((p) => p.a.name);
+    state.unprotected = unprotected.map((f) => f.a.name);
     state.external = external;
-    if (!tools) throw toolsError || new Error("PDF tools unavailable");
+    if (!tools) throw new Error("attachment tools unavailable");
+    if (unprotected.some((f) => f.kind === "pdf") && !pdfTools) throw pdfToolsError || new Error("PDF tools unavailable");
 
     // 4. Encrypt them, all with one password (reuse the one this email already uses).
     if (!knownPassword && anyPassword) knownPassword = await sessionGet(item, SESSION_PASSWORD);
     const password = knownPassword || tools.generatePassword();
-    for (const p of unprotected) {
-      const encrypted = tools.encrypt(p.bytes, password);
-      await officeAsync(item, "addFileAttachmentFromBase64Async", bytesToBase64(encrypted), p.a.name, { isInline: false });
-      await officeAsync(item, "removeAttachmentAsync", p.a.id);
+    for (const f of unprotected) {
+      const encrypted = f.kind === "pdf" ? pdfTools.encrypt(f.bytes, password) : tools.office.encrypt(f.bytes, password);
+      await officeAsync(item, "addFileAttachmentFromBase64Async", bytesToBase64(encrypted), f.a.name, { isInline: false });
+      await officeAsync(item, "removeAttachmentAsync", f.a.id);
       await quietly(() => tools.remember(encrypted, password));
-      debug(`encrypted ${p.a.name}`);
+      debug(`encrypted ${f.a.name}`);
     }
     // The pane ("Passwort anzeigen") reads it from here in classic Outlook.
     await sessionSet(item, SESSION_PASSWORD, password);
@@ -221,9 +233,9 @@
       result = await Promise.race([run(state), timeout]).finally(() => clearTimeout(timer));
     } catch (e) {
       debug("failed: " + (e && e.message));
-      console.error("PDF send check failed:", e);
+      console.error("Send check failed:", e);
       result = state.unprotected
-        ? ask(self.PdfSendCheck.fallbackMessage(state.unprotected, state.external || []), "PDFs verschlüsseln")
+        ? ask(self.PdfSendCheck.fallbackMessage(state.unprotected, state.external || []), "Anhänge verschlüsseln")
         : ALLOW;
     }
 

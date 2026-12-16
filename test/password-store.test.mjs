@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { samplePdf } from "./make-sample.mjs";
 import createModule from "@neslinesli93/qpdf-wasm";
 import { decryptPdf, encryptPdf, loadQpdf, protectionOf } from "../src/pdf-crypto.js";
-import { fingerprint, pdfDocumentId, recallPassword, rememberPassword } from "../src/password-store.js";
+import { fingerprint, officeEncryptionId, pdfDocumentId, recallPassword, rememberPassword } from "../src/password-store.js";
+import { encryptOffice } from "../src/office-crypto.js";
+import { sampleXlsx } from "./make-sample.mjs";
 
 let qpdf;
 let sample;
@@ -92,4 +94,20 @@ test("decryptPdf restores an openable PDF with the right password only", () => {
 
 after(() => {
   process.exitCode = 0;
+});
+
+test("Office files: remembered by fingerprint and by the encryption's salt", async () => {
+  const store = fakeStorage();
+  const a = encryptOffice(sampleXlsx(), "passwort-A-123");
+  const b = encryptOffice(sampleXlsx(), "passwort-A-123");
+  assert.ok(officeEncryptionId(a));
+  assert.notEqual(officeEncryptionId(a), officeEncryptionId(b), "each encryption has its own salt");
+  assert.equal(officeEncryptionId(sampleXlsx()), null);
+  assert.equal(pdfDocumentId(a), null);
+  await rememberPassword(a, "passwort-A-123", store);
+  const saved = JSON.parse([...store._m.values()][0]);
+  assert.deepEqual(Object.keys(saved), [await fingerprint(a), "salt:" + officeEncryptionId(a)]);
+  // Found even if the sent copy's bytes differ (e.g. padding added at the end).
+  assert.equal(await recallPassword(new Uint8Array([...a, 0, 0]), store), "passwort-A-123");
+  assert.equal(await recallPassword(b, store), null);
 });

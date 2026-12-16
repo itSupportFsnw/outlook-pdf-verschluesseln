@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import createModule from "@neslinesli93/qpdf-wasm";
 import { encryptPdf, generatePassword, loadQpdf, protectionOf } from "../src/pdf-crypto.js";
-import { isLeftUnencrypted, markLeftUnencrypted, recallPassword, rememberPassword } from "../src/password-store.js";
-import { samplePdf } from "./make-sample.mjs";
+import { decryptOffice, encryptOffice, officeProtectionOf } from "../src/office-crypto.js";
+import { fingerprint, isLeftUnencrypted, markLeftUnencrypted, recallPassword, rememberPassword } from "../src/password-store.js";
+import { samplePdf, sampleXlsx } from "./make-sample.mjs";
 
 const SRC = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 
@@ -13,6 +14,8 @@ let qpdf;
 let plainB64;
 let lockedB64; // encrypted with a password nobody here knows
 let openB64; // permissions only: encrypted, but opens without a password
+const xlsxB64 = Buffer.from(sampleXlsx()).toString("base64");
+const lockedXlsxB64 = Buffer.from(encryptOffice(sampleXlsx(), "fremdes-passwort")).toString("base64");
 
 before(async () => {
   const plain = samplePdf();
@@ -29,15 +32,23 @@ function fakeStorage() {
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) };
 }
 
-/** Real qpdf + password store, as the browser would load them. */
-function realTools(storage) {
+/** Real qpdf, as launchevent.js provides it (PdfToolsFactory). */
+function realPdfTools() {
   return {
     protectionOf: (bytes) => protectionOf(qpdf, bytes),
     encrypt: (bytes, pw) => encryptPdf(qpdf, bytes, pw, generatePassword(6, 6)),
+  };
+}
+
+/** Real Office encryption + password store, as launchevent.js provides them (AttachmentTools). */
+function realAttachmentTools(storage) {
+  return {
     generatePassword: () => generatePassword(),
+    fingerprint: (bytes) => fingerprint(bytes),
     recall: (bytes) => recallPassword(bytes, storage),
     remember: (bytes, pw) => rememberPassword(bytes, pw, storage),
     leftUnencrypted: (bytes) => isLeftUnencrypted(bytes, storage),
+    office: { protectionOf: officeProtectionOf, encrypt: encryptOffice },
   };
 }
 
@@ -95,7 +106,8 @@ function loadHandler(draft, { tools, config, req14 = true, failRecipients = fals
   vm.createContext(sandbox);
   vm.runInContext(SRC("config.js"), sandbox);
   if (config) sandbox.PdfAddinConfig = config;
-  sandbox.PdfTools = tools === undefined ? realTools(storage) : tools;
+  sandbox.PdfTools = tools === undefined ? realPdfTools() : tools; // null: qpdf fails to load
+  sandbox.AttachmentTools = realAttachmentTools(storage);
   vm.runInContext(SRC("send-check.js"), sandbox);
   vm.runInContext(SRC("commands.js"), sandbox);
   return { handler: handlers.onMessageSendHandler, sandbox };
@@ -107,6 +119,15 @@ function send(draft, opts) {
 }
 
 const pdf = (name, content, extra = {}) => ({ id: name, name, contentType: "application/pdf", attachmentType: "file", isInline: false, size: 1, content, ...extra });
+const office = (name, content) => ({ id: name, name, contentType: "application/octet-stream", attachmentType: "file", isInline: false, size: 1, content });
+/** True if the Office file opens with this password. */
+const officeOpens = (bytes, password) => {
+  try {
+    return decryptOffice(bytes, password).length > 0;
+  } catch {
+    return false;
+  }
+};
 const bytesOf = (draft, name) => new Uint8Array(Buffer.from(draft.attachments.find((a) => a.name === name).content, "base64"));
 const passwordIn = (msg) => /Passwort:\s+(\S+)/.exec(msg)?.[1];
 
@@ -204,7 +225,7 @@ test("all unprotected PDFs get one password", async () => {
   const draft = makeDraft({ to: ["x@stadt.example"], attachments: [pdf("A.pdf", plainB64), pdf("B.pdf", plainB64)] });
   const r = await send(draft);
   const pw = passwordIn(r.errorMessage);
-  assert.match(r.errorMessage, /2 PDFs sind jetzt verschlüsselt/);
+  assert.match(r.errorMessage, /2 Dateien sind jetzt verschlüsselt/);
   assert.equal(openWith(bytesOf(draft, "A.pdf"), pw), 0);
   assert.equal(openWith(bytesOf(draft, "B.pdf"), pw), 0);
 });
@@ -276,6 +297,81 @@ test("dialog offers 'Passwort anzeigen' to open the pane", async () => {
   assert.match(r.errorMessage, /doch unverschlüsselt senden: „Passwort anzeigen“/);
 });
 
+// ---------- Word, Excel, PowerPoint ----------
+
+test("external + Excel and PDF: both encrypted with one password", async () => {
+  const storage = fakeStorage();
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [pdf("Hilfeplan.pdf", plainB64), office("Kosten.xlsx", xlsxB64)] });
+  const r = await send(draft, { storage });
+  assert.equal(r.allowEvent, false);
+  assert.match(r.errorMessage, /2 Dateien sind jetzt verschlüsselt/);
+  const pw = passwordIn(r.errorMessage);
+  const xlsx = bytesOf(draft, "Kosten.xlsx");
+  assert.equal(officeProtectionOf(xlsx), "password");
+  assert.ok(officeOpens(xlsx, pw), "Excel file opens with the shown password");
+  assert.ok(!officeOpens(xlsx, "falsch"));
+  assert.deepEqual(decryptOffice(xlsx, pw), sampleXlsx(), "content unchanged");
+  assert.equal(openWith(bytesOf(draft, "Hilfeplan.pdf"), pw), 0, "PDF has the same password");
+  assert.equal(await recallPassword(xlsx, storage), pw, "remembered for 'Anhang-Passwort'");
+  assert.equal(draft.attachments.length, 2);
+});
+
+test("Office files: Word, PowerPoint and macro/template variants are recognised; others are not", () => {
+  const { sandbox } = loadHandler(makeDraft({}));
+  const kind = (n) => sandbox.PdfSendCheck.attachmentKind(n, "application/octet-stream");
+  for (const n of ["a.docx", "b.XLSX", "c.pptx", "d.xlsm", "e.dotx", "f.ppsx", "g.xlsb"]) assert.equal(kind(n), "office", n);
+  for (const n of ["a.doc", "b.xls", "c.ppt", "d.txt", "e.zip", "docx"]) assert.equal(kind(n), null, n);
+  assert.equal(kind("x.pdf"), "pdf");
+});
+
+test("Excel file with someone else's password and old .xls are left alone", async () => {
+  const draft = makeDraft({
+    to: ["x@stadt.example"],
+    attachments: [office("Fremd.xlsx", lockedXlsxB64), office("Alt.xls", xlsxB64)],
+  });
+  assert.equal((await send(draft)).allowEvent, true);
+  assert.equal(draft.attachments.find((a) => a.name === "Fremd.xlsx").content, lockedXlsxB64);
+  assert.equal(draft.attachments.find((a) => a.name === "Alt.xls").content, xlsxB64);
+});
+
+test("a .docx that isn't a normal Office file (e.g. rights-managed, old format renamed) is left alone", async () => {
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [office("Komisch.docx", Buffer.alloc(2000, 7).toString("base64"))] });
+  assert.equal((await send(draft)).allowEvent, true);
+});
+
+test("Excel file added later gets the password the email already uses", async () => {
+  const storage = fakeStorage();
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [pdf("Erster.pdf", plainB64)] });
+  const pw1 = passwordIn((await send(draft, { storage })).errorMessage);
+  draft.attachments.push(office("Nachtrag.xlsx", xlsxB64));
+  const pw2 = passwordIn((await send(draft, { storage })).errorMessage);
+  assert.equal(pw2, pw1);
+  assert.ok(officeOpens(bytesOf(draft, "Nachtrag.xlsx"), pw1));
+});
+
+test("an Excel file the user put back unencrypted (Rückgängig) is sent as is", async () => {
+  const storage = fakeStorage();
+  await markLeftUnencrypted(sampleXlsx(), storage);
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [office("Liste.xlsx", xlsxB64)] });
+  assert.equal((await send(draft, { storage })).allowEvent, true);
+  assert.equal(draft.attachments[0].content, xlsxB64);
+});
+
+test("if qpdf cannot be loaded: Office files are still encrypted", async () => {
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [office("Kosten.xlsx", xlsxB64)] });
+  const r = await send(draft, { tools: null });
+  assert.equal(r.allowEvent, false);
+  assert.ok(officeOpens(bytesOf(draft, "Kosten.xlsx"), passwordIn(r.errorMessage)));
+});
+
+test("if qpdf cannot be loaded with PDF and Excel: asks, nothing sent unencrypted silently", async () => {
+  const draft = makeDraft({ to: ["x@stadt.example"], attachments: [pdf("Hilfeplan.pdf", plainB64), office("Kosten.xlsx", xlsxB64)] });
+  const r = await send(draft, { tools: null });
+  assert.equal(r.allowEvent, false);
+  assert.match(r.errorMessage, /nicht automatisch verschlüsselt/);
+  assert.match(r.errorMessage, /Hilfeplan\.pdf, Kosten\.xlsx/);
+});
+
 // ---------- safety ----------
 
 test("if Outlook refuses to change attachments during send: asks, never sends unencrypted silently", async () => {
@@ -283,7 +379,7 @@ test("if Outlook refuses to change attachments during send: asks, never sends un
   const r = await send(draft, { failAdd: true });
   assert.equal(r.allowEvent, false);
   assert.match(r.errorMessage, /nicht automatisch verschlüsselt/);
-  assert.equal(r.cancelLabel, "PDFs verschlüsseln");
+  assert.equal(r.cancelLabel, "Anhänge verschlüsseln");
 });
 
 test("if qpdf cannot be loaded: asks about the unprotected PDF", async () => {

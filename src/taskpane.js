@@ -1,8 +1,10 @@
-// One click: opening the pane encrypts every unprotected PDF attachment with a fresh
-// password. PDFs attached later (while the pane is open) get the same password.
-// The originals stay in memory while the pane is open, for "new password" and "undo".
+// One click: opening the pane encrypts every unprotected PDF, Word, Excel and PowerPoint
+// attachment with a fresh password. Files attached later (while the pane is open) get the
+// same password. The originals stay in memory while the pane is open, for "new password"
+// and "undo".
 
 import { decryptPdf, encryptPdf, generatePassword, loadQpdf, looksLikePdf, needsPassword } from "./pdf-crypto.js";
+import { decryptOffice, encryptOffice, officeProtectionOf } from "./office-crypto.js";
 import { fingerprint, markLeftUnencrypted, recallPassword, rememberPassword } from "./password-store.js";
 
 const MIN_OWN_PASSWORD = 10;
@@ -17,9 +19,9 @@ const els = {
 };
 
 let password = null;
-/** attachment id -> { name, original: Uint8Array } for PDFs this pane encrypted */
+/** attachment id -> { name, kind, original: Uint8Array } for files this pane encrypted */
 const managed = new Map();
-/** attachment id -> name, for PDFs that were already protected before */
+/** attachment id -> name, for files that were already protected before */
 const foreign = new Map();
 /** attachment id -> { name, error } */
 const failed = new Map();
@@ -43,6 +45,30 @@ function getQpdf() {
   );
   return qpdfPromise;
 }
+
+// ---------- File formats ----------
+
+/** Per format: how protected a file is ("none" or "password"), encrypt, decrypt. */
+const formats = {
+  pdf: {
+    async protection(bytes) {
+      const qpdf = await getQpdf();
+      if (!looksLikePdf(bytes)) throw new Error("kein gültiges PDF");
+      return needsPassword(qpdf, bytes) ? "password" : "none";
+    },
+    encrypt: async (bytes, pw) => encryptPdf(await getQpdf(), bytes, pw, generatePassword(6, 6)),
+    decrypt: async (bytes, pw) => decryptPdf(await getQpdf(), bytes, pw),
+  },
+  office: {
+    async protection(bytes) {
+      const p = officeProtectionOf(bytes);
+      if (p === "unsupported") throw new Error("Dieses Dateiformat kann nicht verschlüsselt werden.");
+      return p;
+    },
+    encrypt: async (bytes, pw) => encryptOffice(bytes, pw),
+    decrypt: async (bytes, pw) => decryptOffice(bytes, pw),
+  },
+};
 
 // ---------- Office.js helpers ----------
 
@@ -89,17 +115,21 @@ async function sessionSet(key, value) {
   }
 }
 
-function isPdfAttachment(a) {
-  return (
-    a.attachmentType === Office.MailboxEnums.AttachmentType.File &&
-    !a.isInline &&
-    (/\.pdf$/i.test(a.name) || a.contentType === "application/pdf")
-  );
+const OFFICE_EXT = /\.(docx|docm|dotx|dotm|xlsx|xlsm|xlsb|xltx|xltm|pptx|pptm|ppsx|ppsm|potx|potm)$/i;
+const OLD_OFFICE_EXT = /\.(doc|dot|xls|xlt|ppt|pps|pot)$/i;
+
+/** "pdf", "office", "old-office" (can't be encrypted) or null (not handled). */
+function kindOf(a) {
+  if (a.attachmentType !== Office.MailboxEnums.AttachmentType.File || a.isInline) return null;
+  if (/\.pdf$/i.test(a.name) || a.contentType === "application/pdf") return "pdf";
+  if (OFFICE_EXT.test(a.name)) return "office";
+  if (OLD_OFFICE_EXT.test(a.name)) return "old-office";
+  return null;
 }
 
-async function listPdfs() {
+async function listFiles() {
   const all = await officeAsync(item(), "getAttachmentsAsync", {});
-  return all.filter(isPdfAttachment);
+  return all.filter((a) => kindOf(a));
 }
 
 /** Reads an attachment; retries briefly because a just-added file may still be uploading. */
@@ -164,44 +194,46 @@ function enqueue(task) {
   return queue;
 }
 
-/** Encrypts every PDF attachment that is not protected yet. */
+/** Encrypts every attachment that is not protected yet. */
 async function encryptNew() {
-  const pdfs = await listPdfs();
-  const present = new Set(pdfs.map((a) => a.id));
+  const files = await listFiles();
+  const present = new Set(files.map((a) => a.id));
   // Forget attachments the user removed.
   for (const map of [managed, foreign, failed]) {
     for (const id of map.keys()) if (!present.has(id)) map.delete(id);
   }
   if (paused) return;
 
-  const todo = pdfs.filter((a) => !managed.has(a.id) && !foreign.has(a.id) && !failed.has(a.id));
+  const todo = files.filter((a) => !managed.has(a.id) && !foreign.has(a.id) && !failed.has(a.id));
   if (!todo.length) return;
 
-  const qpdf = await getQpdf();
-
-  // Pass 1: read and classify. PDFs this add-in encrypted earlier (pane closed, Outlook
+  // Pass 1: read and classify. Files this add-in encrypted earlier (pane closed, Outlook
   // restarted) are recognised by their remembered password.
   const plain = [];
   const recalled = [];
   let sessionPassword; // read once, only if needed
   for (const a of todo) {
     try {
+      const kind = kindOf(a);
+      if (kind === "old-office") {
+        throw new Error("Altes Office-Format: bitte als .docx, .xlsx oder .pptx speichern und neu anhängen.");
+      }
+      const format = formats[kind];
       const bytes = await readAttachment(a.id);
-      if (!looksLikePdf(bytes)) throw new Error("kein gültiges PDF");
-      if (!needsPassword(qpdf, bytes)) {
-        plain.push({ a, bytes });
+      if ((await format.protection(bytes)) === "none") {
+        plain.push({ a, kind, bytes });
         continue;
       }
       let pw = await recallPassword(bytes);
       if (!pw) {
         // Encrypted by the send check in classic Outlook, which can't write localStorage.
         sessionPassword ??= await sessionGet(SESSION_PASSWORD);
-        if (sessionPassword && opensWith(qpdf, bytes, sessionPassword)) {
+        if (sessionPassword && (await opensWith(format, bytes, sessionPassword))) {
           pw = sessionPassword;
-          await rememberPassword(bytes, pw); // so "PDF-Passwort" finds it after sending
+          await rememberPassword(bytes, pw); // so "Anhang-Passwort" finds it after sending
         }
       }
-      if (pw) recalled.push({ a, pw, original: decryptPdf(qpdf, bytes, pw) });
+      if (pw) recalled.push({ a, kind, pw, original: await format.decrypt(bytes, pw) });
       else foreign.set(a.id, a.name);
     } catch (e) {
       failed.set(a.id, { name: a.name, error: e.message });
@@ -213,20 +245,22 @@ async function encryptNew() {
 
   // Pass 2: everything in this email gets the same password.
   let encryptedNow = 0;
-  for (const { a, pw, original } of recalled) {
+  for (const { a, kind, pw, original } of recalled) {
     try {
+      const entry = { name: a.name, kind, original };
       if (pw === password) {
-        managed.set(a.id, { name: a.name, original });
+        managed.set(a.id, entry);
       } else {
-        managed.set(await encryptAndReplace(qpdf, a.id, a.name, original), { name: a.name, original });
+        managed.set(await encryptAndReplace(a.id, entry), entry);
       }
     } catch (e) {
       failed.set(a.id, { name: a.name, error: e.message });
     }
   }
-  for (const { a, bytes } of plain) {
+  for (const { a, kind, bytes } of plain) {
     try {
-      managed.set(await encryptAndReplace(qpdf, a.id, a.name, bytes), { name: a.name, original: bytes });
+      const entry = { name: a.name, kind, original: bytes };
+      managed.set(await encryptAndReplace(a.id, entry), entry);
       encryptedNow++;
     } catch (e) {
       failed.set(a.id, { name: a.name, error: e.message });
@@ -237,9 +271,9 @@ async function encryptNew() {
   if (password) await tryAutoCopy();
 }
 
-function opensWith(qpdf, bytes, pw) {
+async function opensWith(format, bytes, pw) {
   try {
-    decryptPdf(qpdf, bytes, pw);
+    await format.decrypt(bytes, pw);
     return true;
   } catch {
     return false;
@@ -247,21 +281,20 @@ function opensWith(qpdf, bytes, pw) {
 }
 
 /** Encrypts with the current password, swaps the attachment, remembers the password. */
-async function encryptAndReplace(qpdf, id, name, original) {
-  const encrypted = encryptPdf(qpdf, original, password, generatePassword(6, 6));
+async function encryptAndReplace(id, { name, kind, original }) {
+  const encrypted = await formats[kind].encrypt(original, password);
   const newId = await replaceAttachment(id, name, encrypted);
   await rememberPassword(encrypted, password);
-  await sessionSet(SESSION_PASSWORD, password); // PDFs added later get the same one on send
+  await sessionSet(SESSION_PASSWORD, password); // files added later get the same one on send
   return newId;
 }
 
 /** Re-encrypts all files from their originals with a new password. */
 async function changePassword(newPassword) {
-  const qpdf = await getQpdf();
   password = newPassword;
   copied = false;
   for (const [id, entry] of [...managed]) {
-    const newId = await encryptAndReplace(qpdf, id, entry.name, entry.original);
+    const newId = await encryptAndReplace(id, entry);
     managed.delete(id);
     managed.set(newId, entry);
   }
@@ -387,7 +420,7 @@ function render() {
   } else if (n) {
     setCard(
       "ok",
-      `✓ ${plural(n, "PDF", "PDFs")} verschlüsselt`,
+      `✓ ${plural(n, "Datei", "Dateien")} verschlüsselt`,
       copied
         ? "Passwort ist kopiert. Sie können die E-Mail jetzt senden."
         : canSend()
@@ -397,7 +430,11 @@ function render() {
   } else if (failed.size) {
     setCard("err", "Nicht verschlüsselt", "Siehe Hinweis unten.");
   } else {
-    setCard("", "Keine ungeschützten PDF-Anhänge", "Hängen Sie eine PDF an, sie wird dann automatisch verschlüsselt.");
+    setCard(
+      "",
+      "Keine ungeschützten Anhänge",
+      "Hängen Sie eine PDF-, Word-, Excel- oder PowerPoint-Datei an, sie wird dann automatisch verschlüsselt."
+    );
   }
 
   const showPw = !paused && n > 0;
@@ -456,7 +493,7 @@ Office.onReady(({ host }) => {
     });
   });
 
-  // Deliberate opt-out: put the original PDFs back (marked so the send check leaves them
+  // Deliberate opt-out: put the original files back (marked so the send check leaves them
   // alone) and send. Encryption stays the default everywhere else.
   els.sendPlain.addEventListener("click", () => {
     if (busy) return;

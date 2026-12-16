@@ -1,8 +1,9 @@
-// Remembers which password belongs to which encrypted PDF, so the password is still there
-// after the pane was closed or Outlook restarted. Stored only in this browser profile on
-// this device (localStorage of the add-in), keyed by the SHA-256 of the encrypted file and
-// by the PDF's own document ID (in case the sent copy's bytes differ), and forgotten after
-// 30 days. Never sent anywhere.
+// Remembers which password belongs to which encrypted file (PDF or Office), so the password
+// is still there after the pane was closed or Outlook restarted. Stored only in this browser
+// profile on this device (localStorage of the add-in), keyed by the SHA-256 of the encrypted
+// file and by an ID inside the file (in case the sent copy's bytes differ): the PDF's
+// document ID, or the random salt of an Office file's encryption. Forgotten after 30 days.
+// Never sent anywhere.
 
 const KEY = "pdfEncrypt.passwords.v1";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -40,10 +41,22 @@ export function pdfDocumentId(bytes) {
   return all.length ? all[all.length - 1][1].toLowerCase() : null;
 }
 
+/**
+ * The random salt of an Office file's password encryption (keyData saltValue in its
+ * EncryptionInfo, stored as plain text), or null. Unique for each encryption.
+ */
+export function officeEncryptionId(bytes) {
+  if (bytes.length < 8 || bytes[0] !== 0xd0 || bytes[1] !== 0xcf || bytes[2] !== 0x11 || bytes[3] !== 0xe0) return null;
+  const m = /<keyData\b[^>]*\bsaltValue="([A-Za-z0-9+/=]{16,})"/.exec(latin1(bytes));
+  return m ? m[1] : null;
+}
+
 async function keysFor(bytes) {
   const keys = [await fingerprint(bytes)];
-  const id = pdfDocumentId(bytes);
+  const office = officeEncryptionId(bytes);
+  const id = office ? null : pdfDocumentId(bytes);
   if (id) keys.push("id:" + id);
+  if (office) keys.push("salt:" + office);
   return keys;
 }
 

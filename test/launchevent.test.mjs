@@ -7,11 +7,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 import vm from "node:vm";
+import { parse } from "acorn";
 import createModule from "@neslinesli93/qpdf-wasm";
-import { bundleLaunchEvent } from "../scripts/bundle-launchevent.mjs";
+import { bundleLaunchEvent, TARGET } from "../scripts/bundle-launchevent.mjs";
 import { fingerprint } from "../src/password-store.js";
 import { loadQpdf } from "../src/pdf-crypto.js";
-import { samplePdf } from "./make-sample.mjs";
+import { decryptOffice } from "../src/office-crypto.js";
+import { samplePdf, sampleXlsx } from "./make-sample.mjs";
 
 let bundle;
 let qpdf;
@@ -36,8 +38,11 @@ function opensWith(bytes, password) {
 }
 
 /** Runs the bundle in a bare context and sends one email. */
-async function sendInClassic({ to, session = {} }) {
-  const attachments = [{ id: "a1", name: "Hilfeplan.pdf", contentType: "application/pdf", attachmentType: "file", isInline: false, content: plainB64 }];
+async function sendInClassic({ to, session = {}, extra = [], strip = [] }) {
+  const attachments = [
+    { id: "a1", name: "Hilfeplan.pdf", contentType: "application/pdf", attachmentType: "file", isInline: false, content: plainB64 },
+    ...extra,
+  ];
   const ok = (value) => ({ status: "succeeded", value });
   const call = (cb, r) => setTimeout(() => cb(r), 1);
   const handlers = {};
@@ -62,8 +67,9 @@ async function sendInClassic({ to, session = {} }) {
             getAttachmentsAsync: (cb) => call(cb, ok(attachments.map(({ content, ...a }) => a))),
             getAttachmentContentAsync: (id, cb) => call(cb, ok({ format: "base64", content: attachments.find((a) => a.id === id).content })),
             addFileAttachmentFromBase64Async: (b64, name, opts, cb) => {
-              attachments.push({ id: "new", name, contentType: "application/pdf", attachmentType: "file", isInline: false, content: b64 });
-              call(cb, ok("new"));
+              const id = "new-" + name;
+              attachments.push({ id, name, contentType: "application/octet-stream", attachmentType: "file", isInline: false, content: b64 });
+              call(cb, ok(id));
             },
             removeAttachmentAsync: (id, cb) => {
               attachments.splice(attachments.findIndex((a) => a.id === id), 1);
@@ -85,6 +91,8 @@ async function sendInClassic({ to, session = {} }) {
   for (const g of ["window", "document", "location", "self", "localStorage", "TextDecoder", "atob", "btoa", "fetch", "XMLHttpRequest"]) {
     assert.equal(vm.runInContext(`typeof ${g}`, sandbox), "undefined", `${g} must not exist in the test runtime`);
   }
+  // Simulate an older engine: remove built-ins newer than ES2016.
+  for (const path of strip) vm.runInContext(`delete ${path}`, sandbox);
   vm.runInContext(bundle, sandbox, { filename: "launchevent.js" });
   assert.equal(typeof handlers.onMessageSendHandler, "function", "handler registered");
   const result = await new Promise((resolve) => handlers.onMessageSendHandler({ completed: resolve }));
@@ -103,6 +111,21 @@ test("classic runtime: external email, PDF is encrypted on send and the password
   assert.equal(session["pdfEncrypt.password"], password, "pane can read the password");
 });
 
+test("classic runtime: Excel file is encrypted on send with the same password as the PDF", async () => {
+  const xlsx = sampleXlsx();
+  const { result, attachments } = await sendInClassic({
+    to: ["max@extern.example"],
+    extra: [{ id: "a2", name: "Kosten.xlsx", contentType: "application/octet-stream", attachmentType: "file", isInline: false, content: Buffer.from(xlsx).toString("base64") }],
+  });
+  assert.equal(result.allowEvent, false);
+  const password = /Passwort:\s+(\S+)/.exec(result.errorMessage)?.[1];
+  assert.equal(attachments.length, 2);
+  const bytes = (name) => new Uint8Array(Buffer.from(attachments.find((a) => a.name === name).content, "base64"));
+  assert.deepEqual(decryptOffice(bytes("Kosten.xlsx"), password), xlsx, "opens with the shown password");
+  assert.throws(() => decryptOffice(bytes("Kosten.xlsx"), "falsch"));
+  assert.equal(opensWith(bytes("Hilfeplan.pdf"), password), 0);
+});
+
 test("classic runtime: internal email goes out unchanged", async () => {
   const { result, attachments } = await sendInClassic({ to: ["ben@verein.example"] });
   assert.equal(result.allowEvent, true);
@@ -117,6 +140,26 @@ test("classic runtime: PDF put back with Rückgängig (sessionData) is left alon
   });
   assert.equal(result.allowEvent, true);
   assert.equal(attachments[0].content, plainB64);
+});
+
+test("classic runtime: the bundle is ES2016, since newer syntax keeps the whole file from loading", () => {
+  assert.equal(TARGET, "es2016");
+  assert.doesNotThrow(() => parse(bundle, { ecmaVersion: 2016, sourceType: "script" }));
+});
+
+test("classic runtime: works without library functions newer than ES2016", async () => {
+  const xlsx = sampleXlsx();
+  const { result, attachments } = await sendInClassic({
+    to: ["max@extern.example"],
+    extra: [{ id: "a2", name: "Kosten.xlsx", contentType: "application/octet-stream", attachmentType: "file", isInline: false, content: Buffer.from(xlsx).toString("base64") }],
+    strip: ["globalThis.globalThis", "Array.prototype.flat", "Promise.prototype.finally", "Object.entries", "String.prototype.padStart", "String.prototype.matchAll"],
+  });
+  assert.equal(result.allowEvent, false, result.errorMessage);
+  const password = /Passwort:\s+(\S+)/.exec(result.errorMessage)?.[1];
+  assert.ok(password, result.errorMessage);
+  const bytes = (name) => new Uint8Array(Buffer.from(attachments.find((a) => a.name === name).content, "base64"));
+  assert.deepEqual(decryptOffice(bytes("Kosten.xlsx"), password), xlsx);
+  assert.equal(opensWith(bytes("Hilfeplan.pdf"), password), 0);
 });
 
 test("manifest gives classic Outlook a JavaScript file for the send check", () => {
