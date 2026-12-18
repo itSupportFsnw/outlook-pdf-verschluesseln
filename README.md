@@ -216,7 +216,7 @@ caches files); users get them the next time Outlook loads the add-in. Only chang
 then raise `<Version>`.
 
 The footer of both panes shows the version from `<Version>` plus the commit it was built
-from, e.g. `Version 1.4.0 (64c4ce3)`, so you can see which build a user has loaded.
+from, e.g. `Version 1.4.0.1 (2e90763)`, so you can see which build a user has loaded.
 
 ## Rollout plan
 

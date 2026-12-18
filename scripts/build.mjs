@@ -17,7 +17,7 @@ writeFileSync("dist/launchevent.js", bundleLaunchEvent());
 
 // Version stamp shown in every pane's footer. Source of truth: <Version> in manifest.xml
 // (what Outlook shows and compares); the commit tells builds of the same version apart.
-const version = readFileSync("manifest.xml", "utf8").match(/<Version>(\d+\.\d+\.\d+)(?:\.\d+)?<\/Version>/)[1];
+const version = readFileSync("manifest.xml", "utf8").match(/<Version>([\d.]+)<\/Version>/)[1];
 let commit = "";
 try { commit = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch {}
 const stamp = commit ? `${version} (${commit})` : version;
