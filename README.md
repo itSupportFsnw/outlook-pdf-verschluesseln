@@ -215,6 +215,9 @@ caches files); users get them the next time Outlook loads the add-in. Only chang
 `manifest.xml` (buttons, permissions, events) need a new upload in the admin center;
 then raise `<Version>`.
 
+The footer of both panes shows the version from `<Version>` plus the commit it was built
+from, e.g. `Version 1.4.0 (64c4ce3)`, so you can see which build a user has loaded.
+
 ## Rollout plan
 
 **Before the pilot**

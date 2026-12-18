@@ -20,3 +20,10 @@ test("manifest has a GUID id and only https URLs", () => {
   assert.ok(urls.length > 5);
   for (const u of urls) assert.match(u, /^https:\/\//, u);
 });
+
+test("manifest <Version> is stamped into every pane (scripts/build.mjs)", () => {
+  assert.match(xml, /<Version>\d+\.\d+\.\d+(\.\d+)?<\/Version>/);
+  for (const f of ["src/taskpane.html", "src/readpane.html"]) {
+    assert.match(readFileSync(f, "utf8"), /__VERSION__/, `${f} has no version footer`);
+  }
+});
