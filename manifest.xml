@@ -10,7 +10,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>e6a9f88d-9af4-482c-925a-35759c1dca6e</Id>
-  <Version>1.4.0.0</Version>
+  <Version>1.4.0.1</Version>
   <ProviderName>IT</ProviderName>
   <DefaultLocale>de-DE</DefaultLocale>
   <DisplayName DefaultValue="Anhänge verschlüsseln"/>
