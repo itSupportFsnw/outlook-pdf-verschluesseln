@@ -67,13 +67,39 @@
   // AttachmentTools (Office encryption, password store) and PdfToolsFactory (qpdf, embedded),
   // so nothing is loaded over the network: classic Outlook's runtime has no DOM and no
   // relative URLs. Tests inject self.PdfTools instead of the factory.
+  //
+  // Classic Outlook's runtime may have no WebAssembly, or never finish loading qpdf (seen:
+  // still loading after 45 s). So loading gets its own, shorter limit; after a timeout it is
+  // not tried again in this runtime, and the user is offered the pane instead.
   let toolsPromise;
+  let toolsTimedOut = null;
   function getPdfTools() {
     if (self.PdfTools) return Promise.resolve(self.PdfTools);
     if (typeof self.PdfToolsFactory !== "function") return Promise.reject(new Error("PDF tools not bundled"));
-    toolsPromise = toolsPromise || self.PdfToolsFactory();
-    toolsPromise.catch(() => (toolsPromise = null)); // retry on the next send
+    if (typeof WebAssembly !== "object") return Promise.reject(new Error("no WebAssembly in this runtime"));
+    if (toolsTimedOut) return Promise.reject(toolsTimedOut);
+    if (!toolsPromise) {
+      const limit = (self.PdfAddinConfig && self.PdfAddinConfig.qpdfLoadTimeoutMs) || 15000;
+      toolsPromise = withTimeout(Promise.resolve().then(() => self.PdfToolsFactory()), limit, "loading qpdf timed out");
+      toolsPromise.catch((e) => {
+        if (e && e.timedOut) toolsTimedOut = e;
+        toolsPromise = null; // other errors: retry on the next send
+      });
+    }
     return toolsPromise;
+  }
+
+  /** Rejects with an error (timedOut: true) if the promise takes longer than ms. */
+  function withTimeout(promise, ms, message) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const e = new Error(message);
+        e.timedOut = true;
+        reject(e);
+      }, ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
 
   // Per-email data shared with the task pane (same keys in taskpane.js). Needed because
@@ -161,19 +187,11 @@
     // 3. Which ones open without a password? PDFs: no encryption marker = certainly
     //    unprotected; with a marker, qpdf tells a real password from mere permission flags.
     //    Office files: a ZIP package is unprotected, an encrypted one is a compound file.
+    //    Files that need no qpdf come first, so that state.unprotected is set before qpdf
+    //    loads: if anything stalls after that, the user is asked instead of the email going
+    //    out unencrypted.
     const tools = self.AttachmentTools || null; // Office encryption + password store
-    let pdfTools = null;
-    let pdfToolsError = null;
-    if (files.some((f) => f.kind === "pdf")) {
-      try {
-        debug(`loading qpdf (WebAssembly: ${typeof WebAssembly}, crypto: ${typeof crypto})`);
-        pdfTools = await getPdfTools();
-        debug("qpdf loaded");
-      } catch (e) {
-        pdfToolsError = e;
-        debug("loading qpdf failed: " + (e && e.message));
-      }
-    }
+    state.external = external;
     // Files the pane put back with "Rückgängig" (fingerprints, shared via sessionData).
     let sessionSkips = [];
     try {
@@ -184,14 +202,9 @@
     const unprotected = [];
     let knownPassword = null;
     let anyPassword = false;
-    for (const f of files) {
-      let kind;
-      if (f.kind === "office") kind = tools ? tools.office.protectionOf(f.bytes) : "unknown";
-      else if (!check.looksEncrypted(f.bytes)) kind = "none";
-      else if (pdfTools) kind = pdfTools.protectionOf(f.bytes);
-      else kind = "unknown"; // can't tell: treat as unprotected
+    async function sort(f, kind) {
       debug(`${f.a.name}: ${kind}`);
-      if (kind === "unsupported") continue; // old Office format or rights-managed: left alone
+      if (kind === "unsupported") return; // old Office format or rights-managed: left alone
       if (kind === "password") {
         anyPassword = true;
         if (tools && !knownPassword) knownPassword = await quietly(() => tools.recall(f.bytes), null);
@@ -199,11 +212,29 @@
         debug(`${f.a.name}: left unencrypted on purpose (Rückgängig)`);
       } else {
         unprotected.push(f);
+        state.unprotected = unprotected.map((u) => u.a.name);
       }
     }
+    const needQpdf = []; // PDFs with an encryption marker
+    for (const f of files) {
+      if (f.kind === "office") await sort(f, tools ? tools.office.protectionOf(f.bytes) : "unknown");
+      else if (!check.looksEncrypted(f.bytes)) await sort(f, "none");
+      else needQpdf.push(f);
+    }
+    let pdfTools = null;
+    let pdfToolsError = null;
+    if (needQpdf.length || unprotected.some((f) => f.kind === "pdf")) {
+      try {
+        debug(`loading qpdf (WebAssembly: ${typeof WebAssembly}, crypto: ${typeof crypto})`);
+        pdfTools = await getPdfTools();
+        debug("qpdf loaded");
+      } catch (e) {
+        pdfToolsError = e;
+        debug("loading qpdf failed: " + (e && e.message));
+      }
+    }
+    for (const f of needQpdf) await sort(f, pdfTools ? pdfTools.protectionOf(f.bytes) : "unknown"); // unknown: treat as unprotected
     if (!unprotected.length) return ALLOW;
-    state.unprotected = unprotected.map((f) => f.a.name);
-    state.external = external;
     if (!tools) throw new Error("attachment tools unavailable");
     if (unprotected.some((f) => f.kind === "pdf") && !pdfTools) throw pdfToolsError || new Error("PDF tools unavailable");
 
@@ -238,11 +269,7 @@
     const state = { unprotected: null, external: null };
     let result;
     try {
-      let timer;
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out")), TIMEOUT_MS);
-      });
-      result = await Promise.race([run(state), timeout]).finally(() => clearTimeout(timer));
+      result = await withTimeout(run(state), TIMEOUT_MS, "timed out");
     } catch (e) {
       debug("failed: " + (e && e.message));
       console.error("Send check failed:", e);

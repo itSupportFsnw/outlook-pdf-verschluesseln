@@ -38,7 +38,7 @@ function opensWith(bytes, password) {
 }
 
 /** Runs the bundle in a bare context and sends one email. */
-async function sendInClassic({ to, session = {}, extra = [], strip = [] }) {
+async function sendInClassic({ to, session = {}, extra = [], strip = [], setup = "" }) {
   const attachments = [
     { id: "a1", name: "Hilfeplan.pdf", contentType: "application/pdf", attachmentType: "file", isInline: false, content: plainB64 },
     ...extra,
@@ -94,6 +94,7 @@ async function sendInClassic({ to, session = {}, extra = [], strip = [] }) {
   // Simulate an older engine: remove built-ins newer than ES2016.
   for (const path of strip) vm.runInContext(`delete ${path}`, sandbox);
   vm.runInContext(bundle, sandbox, { filename: "launchevent.js" });
+  if (setup) vm.runInContext(setup, sandbox);
   assert.equal(typeof handlers.onMessageSendHandler, "function", "handler registered");
   const result = await new Promise((resolve) => handlers.onMessageSendHandler({ completed: resolve }));
   return { result, attachments, session };
@@ -160,6 +161,31 @@ test("classic runtime: works without library functions newer than ES2016", async
   const bytes = (name) => new Uint8Array(Buffer.from(attachments.find((a) => a.name === name).content, "base64"));
   assert.deepEqual(decryptOffice(bytes("Kosten.xlsx"), password), xlsx);
   assert.equal(opensWith(bytes("Hilfeplan.pdf"), password), 0);
+});
+
+/** The send check could not encrypt: asks, offers the pane, and leaves the PDF untouched. */
+function assertOffersPane(result, attachments) {
+  assert.equal(result.allowEvent, false, "must not send the PDF unencrypted");
+  assert.equal(result.cancelLabel, "Anhänge verschlüsseln");
+  assert.equal(result.commandId, "pdfEncryptOpenPane");
+  assert.match(result.errorMessage, /Hilfeplan\.pdf/);
+  assert.equal(attachments.length, 1);
+  assert.equal(attachments[0].content, plainB64);
+}
+
+test("classic runtime without WebAssembly: offers the pane right away instead of sending", async () => {
+  const started = Date.now();
+  const { result, attachments } = await sendInClassic({ to: ["max@extern.example"], strip: ["globalThis.WebAssembly"] });
+  assertOffersPane(result, attachments);
+  assert.ok(Date.now() - started < 5000, "no waiting for qpdf");
+});
+
+test("classic runtime: qpdf that never finishes loading leads to the pane, not to an unencrypted send", async () => {
+  const { result, attachments } = await sendInClassic({
+    to: ["max@extern.example"],
+    setup: "self.PdfToolsFactory = function () { return new Promise(function () {}); }; self.PdfAddinConfig.qpdfLoadTimeoutMs = 200;",
+  });
+  assertOffersPane(result, attachments);
 });
 
 test("manifest gives classic Outlook a JavaScript file for the send check", () => {
