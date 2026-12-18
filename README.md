@@ -279,11 +279,14 @@ were already sent stay encrypted; their passwords stay findable on the sending P
 - **Classic Outlook for Windows** needs version 2403 (build 17425) or later for the send
   check: older builds run only ES2016 there and time out on `async`/`await`. The pane works
   in all versions.
-- **Classic Outlook, PDFs on send:** classic Outlook's send-check runtime may not manage to
-  load qpdf (WebAssembly). Then, after at most 15 seconds (`qpdfLoadTimeoutMs` in
-  `src/config.js`), the dialog offers **Anhänge verschlüsseln**, which opens the pane and
-  encrypts there. Word, Excel and PowerPoint files are still encrypted directly on send.
-  The PDF is never sent unencrypted without the user choosing to.
+- **Classic Outlook encrypts in the pane, not on send.** Its send-check runtime has no
+  `crypto` (so no passwords can be made) and doesn't finish loading qpdf. There, Send shows
+  the dialog right away; **Anhänge verschlüsseln** opens the pane, which encrypts, and the next
+  Send goes through. The pane tells the send check which files it encrypted or put back
+  (quick checksums in the draft's `sessionData`), since the send check can't verify an
+  encrypted PDF without qpdf. Where qpdf loads but slowly, the send check waits at most
+  15 seconds for it (`qpdfLoadTimeoutMs` in `src/config.js`). Nothing is sent unencrypted
+  without the user choosing to.
 - **Classic Outlook, "Send anyway" right away:** the send check there can't write the
   PC's password store, so the password is only in the dialog. **Anhang-Passwort** finds it later
   only if the pane was opened before sending (e.g. via **Passwort anzeigen**), which stores it.

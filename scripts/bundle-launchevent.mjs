@@ -138,6 +138,7 @@ export function bundleLaunchEvent() {
   self.AttachmentTools = {
     generatePassword: function () { return PdfCrypto.generatePassword(); },
     fingerprint: function (bytes) { return PdfStore.fingerprint(bytes); },
+    quickId: function (bytes) { return PdfStore.quickId(bytes); },
     recall: function (bytes) { return PdfStore.recallPassword(bytes); },
     remember: function (bytes, pw) { return PdfStore.rememberPassword(bytes, pw); },
     leftUnencrypted: function (bytes) { return PdfStore.isLeftUnencrypted(bytes); },

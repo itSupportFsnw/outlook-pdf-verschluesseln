@@ -106,6 +106,17 @@
   // classic Outlook's event runtime can't read the pane's localStorage (and vice versa).
   const SESSION_PASSWORD = "pdfEncrypt.password";
   const SESSION_LEFT_UNENCRYPTED = "pdfEncrypt.leftUnencrypted";
+  const SESSION_ENCRYPTED = "pdfEncrypt.encrypted"; // quickIds of files the pane encrypted
+
+  /** JSON list from sessionData, [] if missing or unreadable. */
+  async function sessionList(item, key) {
+    try {
+      const list = JSON.parse((await sessionGet(item, key)) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch (e) {
+      return [];
+    }
+  }
 
   function hasSessionData(item) {
     return Boolean(item.sessionData && Office.context.requirements.isSetSupported("Mailbox", "1.11"));
@@ -148,6 +159,7 @@
 
   async function isLeftUnencrypted(tools, bytes, sessionSkips) {
     if (!tools) return false;
+    if (sessionSkips.length && tools.quickId && sessionSkips.includes(tools.quickId(bytes))) return true;
     if (await quietly(() => tools.leftUnencrypted(bytes), false)) return true;
     if (!sessionSkips.length || !tools.fingerprint) return false;
     return sessionSkips.includes(await quietly(() => tools.fingerprint(bytes), null));
@@ -192,12 +204,18 @@
     //    out unencrypted.
     const tools = self.AttachmentTools || null; // Office encryption + password store
     state.external = external;
-    // Files the pane put back with "Rückgängig" (fingerprints, shared via sessionData).
-    let sessionSkips = [];
+    // Shared by the pane via sessionData: files it put back with "Rückgängig" (fingerprints
+    // and quickIds) and files it encrypted (quickIds).
+    const sessionSkips = await sessionList(item, SESSION_LEFT_UNENCRYPTED);
+    const sessionEncrypted = await sessionList(item, SESSION_ENCRYPTED);
+    // Classic Outlook's runtime has no crypto: no passwords can be made there, and qpdf
+    // doesn't load either. Then only sort the files and leave encrypting to the pane.
+    // (Passwords and Office encryption need crypto.getRandomValues: try making one.)
+    let canEncrypt = false;
     try {
-      sessionSkips = JSON.parse((await sessionGet(item, SESSION_LEFT_UNENCRYPTED)) || "[]");
+      canEncrypt = Boolean(tools && tools.generatePassword());
     } catch (e) {
-      sessionSkips = [];
+      debug("no passwords in this runtime: " + (e && e.message));
     }
     const unprotected = [];
     let knownPassword = null;
@@ -219,11 +237,12 @@
     for (const f of files) {
       if (f.kind === "office") await sort(f, tools ? tools.office.protectionOf(f.bytes) : "unknown");
       else if (!check.looksEncrypted(f.bytes)) await sort(f, "none");
+      else if (sessionEncrypted.length && tools && sessionEncrypted.includes(tools.quickId(f.bytes))) await sort(f, "password");
       else needQpdf.push(f);
     }
     let pdfTools = null;
-    let pdfToolsError = null;
-    if (needQpdf.length || unprotected.some((f) => f.kind === "pdf")) {
+    let pdfToolsError = canEncrypt ? null : new Error("no crypto in this runtime: encrypt in the pane");
+    if (canEncrypt && (needQpdf.length || unprotected.some((f) => f.kind === "pdf"))) {
       try {
         debug(`loading qpdf (WebAssembly: ${typeof WebAssembly}, crypto: ${typeof crypto})`);
         pdfTools = await getPdfTools();
@@ -235,6 +254,7 @@
     }
     for (const f of needQpdf) await sort(f, pdfTools ? pdfTools.protectionOf(f.bytes) : "unknown"); // unknown: treat as unprotected
     if (!unprotected.length) return ALLOW;
+    if (!canEncrypt) throw pdfToolsError;
     if (!tools) throw new Error("attachment tools unavailable");
     if (unprotected.some((f) => f.kind === "pdf") && !pdfTools) throw pdfToolsError || new Error("PDF tools unavailable");
 

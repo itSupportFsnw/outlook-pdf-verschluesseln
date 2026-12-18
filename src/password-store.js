@@ -31,6 +31,22 @@ export async function fingerprint(bytes) {
 }
 
 /**
+ * A quick checksum of the file (length + two 32-bit FNV-1a hashes), plain JavaScript.
+ * Not for security: it only tells one draft's attachments apart, for the lists the pane
+ * shares with the send check via sessionData. Classic Outlook's send-check runtime has no
+ * crypto, so it can't compute fingerprint() there.
+ */
+export function quickId(bytes) {
+  let a = 0x811c9dc5;
+  let b = 0x9747b28c;
+  for (let i = 0; i < bytes.length; i++) {
+    a = Math.imul(a ^ bytes[i], 0x01000193);
+    b = Math.imul(b ^ bytes[i], 0x5bd1e995);
+  }
+  return "q:" + bytes.length.toString(16) + ":" + (a >>> 0).toString(16) + ":" + (b >>> 0).toString(16);
+}
+
+/**
  * The PDF's document ID (first entry of the trailer's /ID array, last occurrence wins for
  * incremental updates), lower-case hex, or null. It's stored unencrypted, also in
  * encrypted PDFs, and qpdf gives every encrypted file a fresh one.

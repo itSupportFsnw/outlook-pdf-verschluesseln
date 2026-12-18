@@ -5,7 +5,7 @@
 
 import { decryptPdf, encryptPdf, generatePassword, loadQpdf, looksLikePdf, needsPassword } from "./pdf-crypto.js";
 import { decryptOffice, encryptOffice, officeProtectionOf } from "./office-crypto.js";
-import { fingerprint, markLeftUnencrypted, recallPassword, rememberPassword } from "./password-store.js";
+import { fingerprint, markLeftUnencrypted, quickId, recallPassword, rememberPassword } from "./password-store.js";
 
 const MIN_OWN_PASSWORD = 10;
 
@@ -92,6 +92,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const SESSION_PASSWORD = "pdfEncrypt.password";
 const SESSION_LEFT_UNENCRYPTED = "pdfEncrypt.leftUnencrypted";
+// quickIds of the files this pane encrypted: classic Outlook's send check can't load qpdf to
+// see that they need a password, so it goes by this list.
+const SESSION_ENCRYPTED = "pdfEncrypt.encrypted";
 
 function hasSessionData() {
   return Boolean(item().sessionData && Office.context.requirements.isSetSupported("Mailbox", "1.11"));
@@ -233,7 +236,7 @@ async function encryptNew() {
           await rememberPassword(bytes, pw); // so "Anhang-Passwort" finds it after sending
         }
       }
-      if (pw) recalled.push({ a, kind, pw, original: await format.decrypt(bytes, pw) });
+      if (pw) recalled.push({ a, kind, pw, bytes, original: await format.decrypt(bytes, pw) });
       else foreign.set(a.id, a.name);
     } catch (e) {
       failed.set(a.id, { name: a.name, error: e.message });
@@ -245,11 +248,12 @@ async function encryptNew() {
 
   // Pass 2: everything in this email gets the same password.
   let encryptedNow = 0;
-  for (const { a, kind, pw, original } of recalled) {
+  for (const { a, kind, pw, bytes, original } of recalled) {
     try {
       const entry = { name: a.name, kind, original };
       if (pw === password) {
         managed.set(a.id, entry);
+        await shareEncrypted(bytes);
       } else {
         managed.set(await encryptAndReplace(a.id, entry), entry);
       }
@@ -286,7 +290,24 @@ async function encryptAndReplace(id, { name, kind, original }) {
   const newId = await replaceAttachment(id, name, encrypted);
   await rememberPassword(encrypted, password);
   await sessionSet(SESSION_PASSWORD, password); // files added later get the same one on send
+  await shareEncrypted(encrypted);
   return newId;
+}
+
+/** Adds ids to a JSON list in sessionData (newest last, at most 50). */
+async function sessionAddToList(key, ids) {
+  let list = [];
+  try {
+    list = JSON.parse((await sessionGet(key)) || "[]");
+  } catch {
+    list = [];
+  }
+  await sessionSet(key, JSON.stringify([...new Set([...list, ...ids])].slice(-50)));
+}
+
+/** Tells classic Outlook's send check that this attachment is encrypted by us. */
+async function shareEncrypted(bytes) {
+  await sessionAddToList(SESSION_ENCRYPTED, [quickId(bytes)]);
 }
 
 /** Re-encrypts all files from their originals with a new password. */
@@ -308,17 +329,12 @@ async function undoAll() {
   for (const [id, entry] of [...managed]) {
     await replaceAttachment(id, entry.name, entry.original);
     await markLeftUnencrypted(entry.original); // so "Send" doesn't encrypt it again
-    skipped.push(await fingerprint(entry.original));
+    // fingerprint: send check with crypto; quickId: classic Outlook's, which has none.
+    skipped.push(await fingerprint(entry.original), quickId(entry.original));
     managed.delete(id);
   }
   // Same for classic Outlook's send check, which can't read localStorage.
-  let earlier = [];
-  try {
-    earlier = JSON.parse((await sessionGet(SESSION_LEFT_UNENCRYPTED)) || "[]");
-  } catch {
-    earlier = [];
-  }
-  await sessionSet(SESSION_LEFT_UNENCRYPTED, JSON.stringify([...new Set([...earlier, ...skipped])]));
+  await sessionAddToList(SESSION_LEFT_UNENCRYPTED, skipped);
   await sessionSet(SESSION_PASSWORD, "");
   password = null;
   copied = false;

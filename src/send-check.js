@@ -112,8 +112,8 @@
     return fit(
       `Diese E-Mail geht an externe Empfänger (${listShort(externalAddresses, 2)}) ` +
         `und enthält ungeschützte Anhänge: ${listShort(fileNames, 3)}. ` +
-        "Sie konnten nicht automatisch verschlüsselt werden. Wenn sie sensible Daten enthalten, " +
-        "verschlüsseln Sie sie vor dem Senden."
+        "Sie konnten nicht automatisch verschlüsselt werden. Klicken Sie auf „Anhänge verschlüsseln“, " +
+        "um sie im Seitenbereich zu verschlüsseln."
     );
   }
 

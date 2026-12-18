@@ -10,8 +10,8 @@ import vm from "node:vm";
 import { parse } from "acorn";
 import createModule from "@neslinesli93/qpdf-wasm";
 import { bundleLaunchEvent, TARGET } from "../scripts/bundle-launchevent.mjs";
-import { fingerprint } from "../src/password-store.js";
-import { loadQpdf } from "../src/pdf-crypto.js";
+import { fingerprint, quickId } from "../src/password-store.js";
+import { encryptPdf, loadQpdf } from "../src/pdf-crypto.js";
 import { decryptOffice } from "../src/office-crypto.js";
 import { samplePdf, sampleXlsx } from "./make-sample.mjs";
 
@@ -38,9 +38,9 @@ function opensWith(bytes, password) {
 }
 
 /** Runs the bundle in a bare context and sends one email. */
-async function sendInClassic({ to, session = {}, extra = [], strip = [], setup = "" }) {
+async function sendInClassic({ to, session = {}, extra = [], strip = [], setup = "", pdf = plainB64 }) {
   const attachments = [
-    { id: "a1", name: "Hilfeplan.pdf", contentType: "application/pdf", attachmentType: "file", isInline: false, content: plainB64 },
+    { id: "a1", name: "Hilfeplan.pdf", contentType: "application/pdf", attachmentType: "file", isInline: false, content: pdf },
     ...extra,
   ];
   const ok = (value) => ({ status: "succeeded", value });
@@ -186,6 +186,46 @@ test("classic runtime: qpdf that never finishes loading leads to the pane, not t
     setup: "self.PdfToolsFactory = function () { return new Promise(function () {}); }; self.PdfAddinConfig.qpdfLoadTimeoutMs = 200;",
   });
   assertOffersPane(result, attachments);
+});
+
+// Classic Outlook as seen in its runtime log: WebAssembly exists but qpdf never loads, and
+// there is no crypto at all.
+const CLASSIC = { strip: ["globalThis.crypto"], setup: "self.PdfToolsFactory = function () { return new Promise(function () {}); };" };
+
+test("classic runtime without crypto: offers the pane right away, no waiting for qpdf", async () => {
+  const started = Date.now();
+  const { result, attachments } = await sendInClassic({ to: ["max@extern.example"], ...CLASSIC });
+  assertOffersPane(result, attachments);
+  assert.ok(Date.now() - started < 5000, "no waiting for qpdf");
+});
+
+test("classic runtime without crypto: a PDF the pane encrypted goes out (sessionData list, no qpdf)", async () => {
+  const encrypted = await encryptPdf(qpdf, plain, "Geheim-Passwort-1", "owner-pw-123");
+  const { result, attachments } = await sendInClassic({
+    to: ["max@extern.example"],
+    pdf: Buffer.from(encrypted).toString("base64"),
+    session: { "pdfEncrypt.encrypted": JSON.stringify([quickId(encrypted)]), "pdfEncrypt.password": "Geheim-Passwort-1" },
+    ...CLASSIC,
+  });
+  assert.equal(result.allowEvent, true, result.errorMessage);
+  assert.equal(attachments.length, 1);
+});
+
+test("classic runtime without crypto: an encrypted PDF the pane doesn't know still asks", async () => {
+  const encrypted = await encryptPdf(qpdf, plain, "Geheim-Passwort-1", "owner-pw-123");
+  const { result } = await sendInClassic({ to: ["max@extern.example"], pdf: Buffer.from(encrypted).toString("base64"), ...CLASSIC });
+  assert.equal(result.allowEvent, false);
+  assert.equal(result.cancelLabel, "Anhänge verschlüsseln");
+});
+
+test("classic runtime without crypto: PDF put back with Rückgängig goes out unchanged (quickId)", async () => {
+  const { result, attachments } = await sendInClassic({
+    to: ["max@extern.example"],
+    session: { "pdfEncrypt.leftUnencrypted": JSON.stringify([quickId(plain)]) },
+    ...CLASSIC,
+  });
+  assert.equal(result.allowEvent, true, result.errorMessage);
+  assert.equal(attachments[0].content, plainB64);
 });
 
 test("manifest gives classic Outlook a JavaScript file for the send check", () => {
