@@ -20,9 +20,16 @@
   const TASKPANE_BUTTON_ID = "pdfEncryptOpenPane"; // id of the ribbon button in manifest.xml
   const TIMEOUT_MS = (self.PdfAddinConfig && self.PdfAddinConfig.sendCheckTimeoutMs) || 45000;
 
-  // Development only: report each step to the dev server (shown in its console).
+  // Each step goes to the console with the time since start (classic Outlook: runtime log,
+  // see README) and, in development, to the dev server's console.
   const DEBUG = typeof location !== "undefined" && location.hostname === "localhost";
+  const T0 = Date.now();
   function debug(message) {
+    try {
+      console.log(`[pdf-addin +${Date.now() - T0} ms] ${message}`);
+    } catch (e) {
+      /* ignore */
+    }
     if (!DEBUG) return;
     try {
       fetch("log", { method: "POST", body: String(message), keepalive: true }).catch(() => {});
@@ -159,7 +166,9 @@
     let pdfToolsError = null;
     if (files.some((f) => f.kind === "pdf")) {
       try {
+        debug(`loading qpdf (WebAssembly: ${typeof WebAssembly}, crypto: ${typeof crypto})`);
         pdfTools = await getPdfTools();
+        debug("qpdf loaded");
       } catch (e) {
         pdfToolsError = e;
         debug("loading qpdf failed: " + (e && e.message));
@@ -202,8 +211,11 @@
     if (!knownPassword && anyPassword) knownPassword = await sessionGet(item, SESSION_PASSWORD);
     const password = knownPassword || tools.generatePassword();
     for (const f of unprotected) {
+      debug(`encrypting ${f.a.name} (${f.bytes.length} bytes)`);
       const encrypted = f.kind === "pdf" ? pdfTools.encrypt(f.bytes, password) : tools.office.encrypt(f.bytes, password);
+      debug(`attaching encrypted ${f.a.name}`);
       await officeAsync(item, "addFileAttachmentFromBase64Async", bytesToBase64(encrypted), f.a.name, { isInline: false });
+      debug(`removing original ${f.a.name}`);
       await officeAsync(item, "removeAttachmentAsync", f.a.id);
       await quietly(() => tools.remember(encrypted, password));
       debug(`encrypted ${f.a.name}`);
